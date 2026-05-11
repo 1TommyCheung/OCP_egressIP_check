@@ -636,6 +636,33 @@ Save the pod name — it is used in all `oc exec` commands below.
 
 > **RAFT Note:** OVN uses a RAFT consensus protocol. If an `ovn-nbctl` or `ovn-sbctl` command returns empty or errors with a leadership message, retry with the `--no-leader-only` flag. All commands below include this flag by default.
 
+> **Pod architecture (OCP 4.20):** There is no `ovnkube-master` pod (that was the old convention in OCP < 4.14). On OCP 4.20, OVN components are split across:
+> - `ovnkube-node` (DaemonSet) — runs on every node. Contains: `ovnkube-controller`, `ovn-controller`, `northd`, `nbdb`, `sbdb`
+> - `ovnkube-control-plane` (Deployment) — runs on control plane nodes. Handles cluster-scoped OVN logic.
+>
+> For EgressIP diagnostics, target the `ovnkube-node` pod on the **assigned egress node**.
+
+### 6-quick: Quick Overview with `ovn-nbctl show`
+
+Before diving into detailed inspection, get a high-level view of NAT entries for the EgressIP:
+
+```bash
+oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovnkube-controller -- ovn-nbctl --no-leader-only show 2>&1 | grep -B1 -A3 "<EGRESS_IP>"
+```
+
+This shows all NAT entries referencing the EgressIP in a human-readable format. Example healthy output:
+
+```
+    nat 9d3a113d-61fd-4ca2-9fb1-fd992df32c9c
+        external ip: "10.0.12.200"
+        external port(s): "32768-60999"
+        logical ip: "10.131.0.12"
+        type: "snat"
+```
+
+- If you see `snat` entries with the correct external IP (EgressIP) and logical IP (pod), OVN NB programming is likely correct.
+- If no NAT entries reference the EgressIP, proceed to 6a/6b for detailed investigation.
+
 ---
 
 ### 6a: Logical Router Policies
