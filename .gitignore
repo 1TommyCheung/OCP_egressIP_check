@@ -1,0 +1,6 @@
+# Never commit collected customer data
+collected-data/*
+!collected-data/.gitkeep
+
+# OS files
+.DS_Store
