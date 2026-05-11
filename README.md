@@ -39,41 +39,90 @@ OCP_4.20_egressIP_check/
 
 ## Runbooks
 
-### Runbook 1: Pre-requisite Check (`runbooks/01-pre-requisite-check.md`)
+### Runbook 1: Pre-requisite Check + EgressIP Setup (`runbooks/01-pre-requisite-check.md`)
 
-**Use when:** Before enabling EgressIP on a cluster.
+**Use when:** Before enabling EgressIP on a cluster, or to set up EgressIP with guided assistance.
 
-**What it does:**
-- Validates RBAC permissions
-- Detects platform (AWS/bare metal), CNI (must be OVN-Kubernetes), OCP version
-- **Checks OCP version against known bug matrix** — flags unpatched EgressIP bugs with upgrade recommendations
-- Inventories nodes, checks ENI capacity (AWS), egress-assignable labels
-- Validates node reachability probes (TCP port 9), firewall rules
-- Checks for IP conflicts, namespace label matching, EgressFirewall conflicts
-- Inspects OVN database for stale SNAT entries from previous configurations
-- Generates before/after Mermaid network topology diagrams
-- Produces a pass/fail readiness report with ready-to-apply `oc` commands
+**Capabilities:**
+- Validates RBAC permissions (cluster-admin or minimum required permissions)
+- Detects platform (AWS/bare metal/vSphere), CNI (must be OVN-Kubernetes), OCP version
+- **Version-specific bug assessment** — checks OCP z-stream against 20+ known EgressIP bugs, flags risks, recommends upgrades
+- Inventories nodes with ENI capacity (AWS), egress-assignable labels, pod subnets
+- Validates node reachability probes (TCP port 9, ICMP unreachable), host firewall rules
+- Checks for IP conflicts, namespace label matching, EgressFirewall deny rules, UDN interactions
+- **Stale OVN database inspection** — detects leftover SNAT entries from previous configurations
+- Generates before/after Mermaid network topology diagrams with actual cluster data
+- Produces a pass/fail readiness report with all findings
+- **External test node setup guide** — AWS EC2, existing VM, or public service options with full scripted setup
+- **Interactive EgressIP setup** — asks 4 questions (namespace, IP, nodes, podSelector), generates exact `oc` commands, applies with user approval, validates OVN SNAT + external connectivity
+- **Bold safety warnings (⛔)** on every cluster/infrastructure modification with reversibility info
 
-**Steps:** 0 (RBAC) → 1 (Environment) → 1b (Version Bug Assessment) → 2 (Nodes) → 3 (Network Topology) → 4 (Reachability Probes) → 5 (Platform Checks) → 6 (IP Validation) → 7 (Diagrams) → 8 (Report) → 9 (Checkpoint)
+**Safety:** All mutating actions require explicit user approval. Read-only by default. Every `oc` command shown before execution.
+
+**Steps:**
+
+| Step | Name | What It Does |
+|------|------|-------------|
+| 0 | RBAC Pre-check | Verifies Claude has permission to run all commands. Halts if insufficient. |
+| 1 | Environment Detection | Logs into cluster, detects OCP version, CNI (must be OVN-K), platform (AWS/bare metal) |
+| 1b | Version Bug Assessment | Cross-references OCP z-stream against 20+ known bugs. Flags HIGH/MEDIUM/LOW risk. |
+| 2 | Node Inventory | Lists all nodes, egress-assignable labels, ENI capacity (AWS), control plane guard |
+| 3 | Network Topology | Captures pod/service CIDRs, existing EgressIP/EgressFirewall/UDN objects |
+| 4 | Reachability Probes | Checks TCP port 9 probes, host firewall rules, reachabilityTotalTimeoutSeconds |
+| 5 | Platform Checks | AWS: ENI subnet match, security groups, route tables. Bare metal: NIC config, ARP, routing |
+| 6 | IP & Namespace Validation | Confirms planned EgressIP is available, namespace labels match, no conflicts |
+| 7 | Generate Diagrams | Creates Mermaid diagrams of current state and projected EgressIP topology |
+| 7b | External Test Node Setup | Guides setup of an EC2 (AWS) or VM (bare metal) to verify source IP changes |
+| 8 | Summary Report | Pass/fail checklist, blockers, warnings, ready-to-apply commands |
+| 8b | Interactive EgressIP Setup | Asks 4 questions, generates `oc` commands, applies with approval, validates OVN + connectivity |
+| 9 | Checkpoint | Saves progress to `collected-data/checkpoint.yaml` for session resume |
 
 ### Runbook 2: Diagnostic Troubleshooting (`runbooks/02-diagnostic.md`)
 
-**Use when:** EgressIP is enabled but external egress is broken.
+**Use when:** EgressIP is enabled but external egress is broken, or traffic uses the wrong source IP.
 
 **Symptom:** Pods lose external egress when EgressIP is enabled. Internal pod-to-pod traffic still works.
 
-**What it does:**
-- Quick Triage (< 2 min): checks 3 most common causes first
-- Full OVN inspection: logical router policies, NAT entries, OVS flow table
+**Capabilities:**
+- **Quick Triage fast path** (< 2 min): checks 3 most common causes — missing node label, unassigned EgressIP, ENI capacity exceeded
+- Full OVN inspection: logical router policies (priority 100/102), NAT entries on gateway routers, OVS flow table
+- **`ovn-nbctl show` quick overview** — adapted from community blog, shows NAT state at a glance
 - **The smoking gun:** OVS priority 103 drop rule without priority 105 SNAT = silent traffic drop
-- Stale SNAT / conntrack validation with cross-node duplicate detection
-- EgressFirewall conflict detection
-- Platform checks (AWS ENI, bare metal ARP/GARP)
-- Version-specific bug correlation
-- Connectivity comparison testing
-- Root cause identification with exact remediation commands
+- **Stale SNAT / conntrack validation** — cross-node duplicate detection, dead pod SNAT cleanup, conntrack zone 64000 inspection
+- **EgressFirewall conflict detection** — catches deny rules that silently block traffic after SNAT
+- Platform checks: AWS (ENI secondary IP, security groups, route tables) and bare metal (ARP table, stale GARP bug OCPBUGS-62273/65618)
+- **Version-specific bug correlation** — maps symptom + OCP version to specific OCPBUGS with fix versions
+- Connectivity comparison testing with external test node (or fallback chain: curl → wget → /dev/tcp → oc debug)
+- Root cause decision tree with 11 known causes and exact remediation commands
+- Cross-references knowledge base for each root cause
+- **OCP 4.20 pod architecture documentation** — notes that `ovnkube-master` does not exist (replaced by `ovnkube-control-plane` + `ovnkube-node`)
+- Correct container names: `ovnkube-controller` for OVN commands, `ovn-controller` for OVS commands
+- Correct bridge name: `br-ex` on AWS (not `breth0` from upstream docs)
 
-**Steps:** 0 (RBAC) → 1 (Environment) → 2 (Quick Triage) → 3 (EgressIP CR) → 4 (Node Validation) → 5 (Controller Logs) → 6 (OVN Internals + Stale SNAT) → 7 (EgressFirewall) → 8 (Platform Checks) → 9 (Connectivity) → 10 (Diagnosis) → 11 (Checkpoint)
+**Safety:** Read-only diagnostics. Remediation commands (pod restart, conntrack flush) require explicit user approval with bold ⛔ warnings.
+
+**Steps:**
+
+| Step | Name | What It Does |
+|------|------|-------------|
+| 0 | RBAC Pre-check | Verifies permissions including pods/exec and pods/log in openshift-ovn-kubernetes |
+| 1 | Environment Detection | Logs in, detects OCP version, CNI, platform, reachability timeout |
+| 2 | Quick Triage (< 2 min) | Checks 3 most common causes: missing label, unassigned EgressIP, ENI capacity. Skips to fix if hit. |
+| 3 | EgressIP CR Inspection | Dumps CR state, validates selectors, detects dual-assignment bug (OCPBUGS-59531) |
+| 4 | Node Validation | Checks assigned node is Ready, not cordoned, labeled, reachability timeout |
+| 5 | Controller Logs | Searches ovnkube-controller logs for reconciliation errors, allocation failures |
+| 6-quick | `ovn-nbctl show` | Quick NAT overview — shows all SNAT entries for the EgressIP at a glance |
+| 6a | Logical Router Policies | Checks priority 102 (east-west exemption) and priority 100 (egress redirect) |
+| 6b | NAT on Gateway Router | Checks SNAT entry on GR — missing SNAT is the #1 cause of egress failure |
+| 6c | UDN Branch | If user-defined networks exist, checks alternate router `GR_<network>_<node>` |
+| 6d | Southbound Flows | Verifies NB entries committed to SB database |
+| 6e | OVS Flow Table | **The smoking gun** — checks priority 103 drop / 105 SNAT on `br-ex` |
+| 6f | Stale SNAT / Conntrack | Cross-node SNAT duplicates, dead pod entries, conntrack zone 64000 inspection |
+| 7 | EgressFirewall Check | Detects deny rules that silently block traffic after EgressIP SNAT |
+| 8 | Platform Checks | AWS: ENI secondary IP, security groups. Bare metal: ARP table, stale GARP bug |
+| 9 | Connectivity Testing | External test node verification with fallback chain. Comparison test table. |
+| 10 | Diagnosis & Remediation | Decision tree, confidence levels, 11 root causes with exact `oc` fix commands |
+| 11 | Checkpoint | Saves root cause, confidence, remediation status for session resume |
 
 ## Knowledge Base
 
