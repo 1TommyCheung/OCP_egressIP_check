@@ -441,6 +441,18 @@ If dual-assignment is detected, note the affected IP and both nodes. This is a k
 | podSelector matches no pods | **WARNING** |
 | No dual-assignment detected | **PASS** |
 | Dual-assignment detected | **FAIL** — OCPBUGS-59531 |
+| No selector overlap between EgressIP objects | **PASS** |
+| Selector overlap detected | **WARNING** — non-deterministic EgressIP behavior |
+
+**3f. Selector overlap check**
+
+Multiple EgressIP objects with overlapping selectors can cause non-deterministic source IP behavior:
+
+```bash
+oc get egressip -o json | jq '.items[] | {name: .metadata.name, namespaceSelector: .spec.namespaceSelector, podSelector: .spec.podSelector, egressIPs: .spec.egressIPs}'
+```
+
+Check for: same namespace matching multiple EgressIP CRs, same pod labels matching multiple podSelectors. If overlap exists, warn the user that source IP selection may be unpredictable.
 
 ### Output File Schema
 
@@ -633,6 +645,18 @@ Save to `collected-data/ovnkube-controller-logs.txt`:
 ### Purpose
 
 Inspect the OVN Northbound, Southbound, and OVS flow tables on the egress node to determine exactly where in the data path the failure occurs. This is the most detailed and technically demanding step.
+
+### Three-Plane Diagnostics Model
+
+EgressIP state spans three independent planes. **Never conclude health from a single plane.** See `knowledge-base/troubleshooting/egressip-known-bugs.md` for the full model.
+
+| Plane | What to check | Steps below |
+|-------|---------------|-------------|
+| **OVN Desired State** | Intended routing/NAT as programmed by controller | 6-quick, 6a, 6b |
+| **OVN Database State** | Actual persisted NB/SB entries | 6d, 6f |
+| **Kernel Dataplane** | Active OVS flows, conntrack entries | 6e, 6f |
+
+A cluster may show correct OVN desired state but have stale conntrack in the dataplane, or correct dataplane flows but missing NB entries. Check all three.
 
 ### Prerequisite — Find the ovnkube-node Pod
 
