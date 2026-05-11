@@ -1,13 +1,13 @@
-# OCP 4.20 EgressIP Diagnostic Runbooks — Design Spec
+# OCP 4.20 EgressIP Diagnostic Runbooks — Final Design Spec
 
 ## Overview
 
-Two Claude-driven diagnostic runbooks for OpenShift Container Platform 4.20 EgressIP (OVN-Kubernetes), backed by a local knowledge base fetched from official and community documentation.
+Two Claude-driven diagnostic runbooks for OpenShift Container Platform 4.20 EgressIP (OVN-Kubernetes), backed by a local knowledge base of 15+ fetched documents and a comprehensive bug matrix of 20+ known issues.
 
-- **Runbook 1: Pre-requisite Check** — Validate a cluster is ready for EgressIP before enabling it. Capture cluster state, generate network topology diagrams.
-- **Runbook 2: Diagnostic Troubleshooting** — Diagnose why EgressIP causes external egress failure. Identify root cause and recommend remediation.
+- **Runbook 1: Pre-requisite Check + EgressIP Setup** — Validate cluster readiness, assess version-specific risks, set up external test infrastructure, interactively guide EgressIP enablement, and validate the result.
+- **Runbook 2: Diagnostic Troubleshooting** — Diagnose why EgressIP causes external egress failure. Quick triage fast path (< 2 min), deep OVN inspection, stale SNAT/conntrack analysis, version-specific bug correlation, root cause identification with exact remediation commands.
 
-Both runbooks are designed for Claude to drive interactively on a live (potentially air-gapped) customer cluster. The local knowledge base provides offline reference so Claude does not need internet access during diagnostics.
+Both runbooks are designed for Claude to drive interactively on a live (potentially air-gapped) customer cluster. All network topology is discovered dynamically — no hardcoded IPs. The local knowledge base provides offline reference.
 
 **Target CNI:** OVN-Kubernetes (default since OCP 4.12+)
 **Target platforms:** AWS and bare metal (branching where they diverge)
@@ -19,519 +19,176 @@ Both runbooks are designed for Claude to drive interactively on a live (potentia
 
 ```
 OCP_4.20_egressIP_check/
+├── CLAUDE.md                    # Instructions for Claude — safety rules, how to use runbooks
+├── README.md                    # Project overview, folder structure, step-by-step descriptions
 ├── knowledge-base/
-│   ├── official-docs/          # Red Hat product docs (OCP 4.20, 4.19, 4.18, ROSA, OKD)
-│   ├── troubleshooting/        # Red Hat KB articles (7005481, 6247851, 7058538)
-│   ├── upstream/               # OVN-K design docs (GitHub), DeepWiki walkthrough
-│   └── community/              # Rcarrata blogs, hands-on guides
+│   ├── official-docs/           # Red Hat product docs (OCP 4.16–4.20, ROSA, OKD, API ref) — 7 files
+│   ├── troubleshooting/         # KB articles (3) + comprehensive bug matrix (1) — 4 files
+│   ├── upstream/                # OVN-K design doc (GitHub) + DeepWiki walkthrough — 2 files
+│   └── community/               # Rcarrata OVN-K + SDN blogs — 2 files
 ├── runbooks/
-│   ├── 01-pre-requisite-check.md
-│   └── 02-diagnostic.md
-├── diagrams/                   # Generated Mermaid network topology diagrams (.md files)
-├── collected-data/             # Cluster state, command outputs, diagnostic logs (sanitized)
-│   └── checkpoint.yaml         # Resume state if session is interrupted
-├── CLAUDE.md                   # Instructions for Claude on how to use this project
-└── docs/superpowers/specs/     # This spec and future design docs
+│   ├── 01-pre-requisite-check.md   # 1,510 lines — pre-req + setup + validation
+│   └── 02-diagnostic.md            # 1,699 lines — diagnostic + remediation
+├── diagrams/                    # Generated Mermaid network topology diagrams
+├── collected-data/              # Cluster diagnostic outputs (gitignored, never committed)
+└── docs/
+    ├── superpowers/specs/       # This spec and other design docs
+    ├── superpowers/plans/       # Implementation plans
+    └── test-report-2026-05-12.md  # Validation test results
 ```
 
 ---
 
-## Security & Data Handling
+## Safety & Data Handling
 
 ### Hard constraints
 
-1. **Never persist authentication data to `collected-data/`.** `oc login` writes a token to `~/.kube/config` — that is unavoidable. The constraint is: never copy, echo, or reference kubeconfig contents, bearer tokens, OAuth tokens, or `Authorization:` headers into any file in this project.
-2. **Sanitize all saved outputs.** Before writing any command output to `collected-data/`, strip:
-   - Bearer tokens, OAuth tokens, session cookies
-   - `Authorization:` headers
-   - Passwords, secrets, service account tokens
-3. **Customer sensitivity beyond auth.** Node hostnames, internal IPs, namespace names, and pod CIDRs may be sensitive in regulated environments. All files in `collected-data/` include a header: `# SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted`.
-4. **Read-only diagnostics only.** Claude must never execute OVN/OVS write commands (`ovn-nbctl set`, `ovs-vsctl del-flows`, etc.) during diagnostics. All commands are strictly read-only inspection.
+1. **Never persist authentication data.** `oc login` writes to `~/.kube/config` — that's unavoidable. Never copy kubeconfig contents, bearer tokens, OAuth tokens, or `Authorization:` headers into any project file.
+2. **Sanitize all saved outputs.** Strip tokens, secrets, service account tokens before writing to `collected-data/`.
+3. **Customer sensitivity header.** All `collected-data/` files start with: `# SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted`
+4. **Read-only diagnostics.** Never execute OVN/OVS write commands during diagnostics.
 
----
+### Modification safety (Runbook 1)
 
-## CLAUDE.md Behavior
+Every action that modifies the cluster or infrastructure is marked with:
 
-The `CLAUDE.md` at project root instructs Claude to:
+> **⛔ CLUSTER MODIFICATION** or **⛔ INFRASTRUCTURE MODIFICATION**
 
-1. When helping with EgressIP, read the relevant runbook first.
-2. Read knowledge base files for context before running diagnostic commands.
-3. Never persist auth tokens or credentials to any project file.
-4. Never execute OVN/OVS write operations during diagnostics.
-5. Write all command outputs to `collected-data/` with the sensitivity header.
-6. Write checkpoint state after each completed step to `collected-data/checkpoint.yaml`.
+Each warning includes:
+- What changes (exact description of impact)
+- Whether it's reversible (with undo command)
+- Instruction to get explicit user approval before executing
+
+**Rules:** Never bypass permission prompts. Never assume approval. Always state what you're doing before doing it. Respect "no" or "skip."
+
+### Dynamic IP discovery
+
+Both runbooks discover all values dynamically from the live cluster. No hardcoded IPs. Example IPs in documentation are clearly marked as illustrative with `<PLACEHOLDER>` format.
 
 ---
 
 ## Knowledge Base
 
-### Sources to fetch and store
+### Sources (15 files)
 
-| Category | Source | File |
-|----------|--------|------|
-| Official docs | OCP 4.20 EgressIP config guide | `official-docs/ocp-4.20-egressip.md` |
-| Official docs | OCP 4.19 EgressIP config guide | `official-docs/ocp-4.19-egressip.md` |
-| Official docs | OCP 4.18 EgressIP config guide | `official-docs/ocp-4.18-egressip.md` |
-| Official docs | OCP 4.16 full networking guide | `official-docs/ocp-4.16-networking.md` |
-| Official docs | ROSA EgressIP guide | `official-docs/rosa-egressip.md` |
-| Official docs | OKD 4.16 EgressIP guide | `official-docs/okd-4.16-egressip.md` |
-| Official docs | EgressIP CRD API reference | `official-docs/egressip-api-reference.md` |
-| Troubleshooting | KB 7005481 — Validate EgressIP working | `troubleshooting/kb-7005481-validate-egressip.md` |
-| Troubleshooting | KB 6247851 — EgressIP connectivity issues | `troubleshooting/kb-6247851-connectivity-issues.md` |
-| Troubleshooting | KB 7058538 — EgressIP failover timings | `troubleshooting/kb-7058538-failover-timings.md` |
-| Upstream | OVN-K EgressIP design doc (GitHub) | `upstream/ovn-k-egressip-design.md` |
-| Upstream | DeepWiki EgressIP walkthrough | `upstream/deepwiki-egressip.md` |
-| Community | Rcarrata — EgressIP with OVN-K | `community/rcarrata-egressip-ovn.md` |
-| Community | Rcarrata — EgressIP with SDN (for comparison) | `community/rcarrata-egressip-sdn.md` |
+| Category | Files | Key Content |
+|----------|-------|-------------|
+| Official docs (7) | OCP 4.20/4.19/4.18/4.16, ROSA, OKD, API reference | Prerequisites, procedures, YAML examples, platform notes |
+| Troubleshooting (4) | KB 7005481, 6247851 (fetched), 7058538 + **bug matrix** | Validation commands, dual-assignment detection, failover timings, **20+ bugs mapped to fix versions** |
+| Upstream (2) | OVN-K EgressIP design doc, DeepWiki walkthrough | Logical router policies (priority 100/102), SNAT, multi-NIC, UDN, conntrack zone 64000 |
+| Community (2) | Rcarrata OVN-K + SDN blogs | `ovn-nbctl` debugging, end-to-end walkthroughs |
 
-Each file includes a header with source URL, fetch date, and OCP version applicability.
+### Bug matrix (`egressip-known-bugs.md`)
+
+Comprehensive version matrix with:
+- 10 bugs NOT fixed in 4.20.5 (require 4.20.8+)
+- 12 bugs fixed before 4.20.5
+- Conntrack/SNAT database diagnostic commands adapted for OCP 4.20
+- Upgrade recommendations by z-stream range
+- KB article cross-references
 
 ---
 
-## Runbook 1: Pre-requisite Check
-
-### Purpose
-
-Before EgressIP is enabled, validate the cluster is ready and document the current state. Generate before/after network topology diagrams so the user can visualize the change.
-
-### Prerequisites
-
-- `oc` CLI available in Claude's environment
-- User provides cluster API URL and credentials (interactive `oc login`)
-- Cluster-admin or equivalent RBAC (checked at step 1)
+## Runbook 1: Pre-requisite Check + EgressIP Setup
 
 ### Steps
 
-#### Step 0: RBAC Pre-check
+| Step | Name | What It Does |
+|------|------|-------------|
+| 0 | RBAC Pre-check | Verifies permissions. Halts if insufficient. Provides required RBAC YAML. |
+| 1 | Environment Detection | Logs in, detects OCP version, CNI (must be OVN-K), platform (AWS/bare metal), reachability timeout |
+| 1b | Version Bug Assessment | Cross-references OCP z-stream against 20+ known bugs. Flags HIGH/MEDIUM/LOW/SAFE risk. Checks for stale SNAT on all GRs. |
+| 2 | Node Inventory | Lists nodes, egress-assignable labels, ENI capacity (AWS), control plane guard |
+| 3 | Network Topology | Captures CIDRs, existing EgressIP/EgressFirewall/UDN objects |
+| 4 | Reachability Probes | Checks TCP port 9 probes, host firewall (bare metal), security groups (AWS) |
+| 5 | Platform Checks | AWS: ENI subnet match, capacity, hand-off commands. Bare metal: NIC/route/arping |
+| 6 | IP & Namespace Validation | Confirms EgressIP available, namespace labels match, no conflicts |
+| 7 | Generate Diagrams | Mermaid diagrams: current state and projected EgressIP topology |
+| 7b | External Test Node Setup | AWS EC2 (scripted), existing VM (Python server), or public service (with NAT warning) |
+| 8 | Summary Report | Pass/fail checklist, blockers, warnings |
+| 8b | Interactive EgressIP Setup | 4 questions → generates `oc` commands → applies with approval → validates OVN + connectivity |
+| 9 | Checkpoint | Saves progress to `collected-data/checkpoint.yaml` |
 
-Run `oc auth can-i` checks before proceeding:
-```
-oc auth can-i get nodes --all-namespaces
-oc auth can-i get egressips --all-namespaces
-oc auth can-i get network.config.openshift.io cluster
-oc auth can-i get network.operator.openshift.io cluster
-oc auth can-i create pods/exec -n openshift-ovn-kubernetes
-```
-If any fail, halt immediately and output the exact `ClusterRole`/`ClusterRoleBinding` YAML the customer needs to grant.
+### Key features
 
-**STOP condition:** If RBAC is insufficient, do not proceed. Report what's missing.
-
-#### Step 1: Cluster Login & Environment Detection
-
-- `oc login <url>` (interactive — credentials never saved to project files)
-- Detect and save to `collected-data/cluster-info.yaml`:
-  - `oc get clusterversion` — OCP version
-  - `oc get network.config.openshift.io cluster -o yaml` — CNI plugin, pod/service CIDRs
-  - `oc get network.operator.openshift.io cluster -o yaml` — network operator config, including `egressIPConfig.reachabilityTotalTimeoutSeconds`
-  - `oc get infrastructure cluster -o jsonpath='{.status.platformStatus.type}'` — platform (AWS/BareMetal/VSphere/None)
-
-**STOP condition:** If CNI is not OVN-Kubernetes, halt — this runbook is OVN-K only.
-
-**Flag:** If `reachabilityTotalTimeoutSeconds` is 0, warn that health checks are disabled and EgressIP failover will not work.
-
-#### Step 2: Node Inventory
-
-- `oc get nodes -o wide` — all nodes with roles, IPs, status
-- `oc get nodes -l k8s.ovn.org/egress-assignable` — which nodes are already labeled
-- For each worker node:
-  - `oc get node <node> -o jsonpath='{.metadata.annotations.k8s\.ovn\.org/node-subnets}'` — node subnet
-  - (AWS only) `oc get node <node> -o jsonpath='{.metadata.annotations.cloud\.network\.openshift\.io/egress-ipconfig}'` — ENI ID, interface address, IPv4 capacity
-
-**AWS guard:** If any control plane node has the `egress-assignable` label, flag as UNSUPPORTED and recommend removing it.
-
-**AWS capacity check:** Parse the `egress-ipconfig` annotation's `capacity.ipv4` field. Cross-reference with currently assigned EgressIPs on that node. If capacity is exhausted, flag.
-
-Save to `collected-data/node-inventory.yaml`.
-
-#### Step 3: Network Topology Capture
-
-- `oc get network.config.openshift.io cluster -o yaml` — pod CIDRs, service CIDRs, network type
-- `oc get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.annotations.k8s\.ovn\.org/node-subnets}{"\n"}{end}'` — per-node subnets (NOT `oc get hostsubnet` which is SDN-only)
-- `oc get egressip -A -o yaml` — any existing EgressIP objects (check for conflicts)
-- `oc get egressfirewall -A -o yaml` — existing EgressFirewall objects (check for deny rules that would block traffic after SNAT)
-- `oc get userdefinednetwork -A 2>/dev/null` — check for UDN objects (changes EgressIP router naming and policy priorities on OCP 4.20)
-
-Save to `collected-data/network-topology.yaml`.
-
-#### Step 4: Node Reachability Probe Check
-
-OVN-Kubernetes probes `egress-assignable` nodes via TCP port 9 (DISCARD protocol), expecting ICMP unreachable in response. If a firewall silently drops this probe, the node is marked unreachable and EgressIP is never assigned.
-
-- Check `reachabilityTotalTimeoutSeconds` value (captured in Step 1)
-- (Bare metal) Check host firewall on egress-assignable nodes:
-  ```
-  oc debug node/<node> -- chroot /host firewall-cmd --list-all
-  oc debug node/<node> -- chroot /host iptables -L -n | grep -i "port 9\|icmp"
-  ```
-  Verify TCP port 9 and ICMP unreachable are not blocked on the `ovn-k8s-mp0` interface.
-- (AWS) Verify the node's security group allows ICMP unreachable responses back to the management network.
-
-Save findings to `collected-data/reachability-check.yaml`.
-
-#### Step 5: Platform-Specific Checks
-
-**AWS path:**
-- Parse `egress-ipconfig` annotation from Step 2 for ENI ID, subnet CIDR, capacity
-- Verify the planned EgressIP falls within the node's subnet CIDR (from the annotation)
-- Check if the subnet has available IPs: `oc get machines -n openshift-machine-api -o yaml` for subnet metadata
-- **Hand-off commands:** Generate pre-formatted `aws` CLI commands for the customer to run (since `aws` CLI is not available in Claude's context):
-  ```
-  aws ec2 describe-network-interfaces --network-interface-ids <eni-id>
-  aws ec2 describe-security-groups --group-ids <sg-id>
-  aws ec2 describe-route-tables --filters Name=association.subnet-id,Values=<subnet-id>
-  ```
-  Ask customer to paste results back.
-
-**Bare metal path:**
-- `oc debug node/<node> -- chroot /host ip addr show` — NIC configuration
-- `oc debug node/<node> -- chroot /host ip route show` — routing table
-- `oc debug node/<node> -- chroot /host arping -c 1 <planned-egressip>` — check IP is not already in use on L2 segment
-- Verify planned EgressIP is on the same L2 segment as the node's primary interface
-
-Note: `oc debug node/` requires `system:node-debugger` role. If unavailable, document as manual hand-off.
-
-Save to `collected-data/platform-checks.yaml`.
-
-#### Step 6: IP Address & Namespace Validation
-
-- Confirm planned EgressIP is not already in use (`arping` or annotation check)
-- Confirm no existing `EgressIP` object uses the same IP: `oc get egressip -A -o json | jq '.items[].spec.egressIPs[]'`
-- Validate target namespace has labels matching the planned `namespaceSelector`: `oc get namespace <ns> --show-labels`
-- If podSelector is planned, validate target pods exist and match
-
-Save to `collected-data/ip-validation.yaml`.
-
-#### Step 7: Generate Diagrams
-
-Generate two Mermaid diagrams as `.md` files in `diagrams/`:
-
-1. **`diagrams/current-state.md`** — Current network topology:
-   - Worker nodes with IPs and subnets
-   - Pod CIDRs per node
-   - Default egress path: Pod → OVN logical switch → OVN gateway router → SNAT to node IP → external
-   - Any existing EgressFirewall rules
-
-2. **`diagrams/egressip-enabled.md`** — Projected EgressIP state:
-   - Same topology with EgressIP assignment shown
-   - Modified egress path: Pod → OVN logical switch → reroute policy (priority 100) → designated egress node → SNAT to EgressIP → external
-   - East-west exemption (priority 102) shown for internal traffic
-   - AWS: secondary IP on ENI indicated
-   - Bare metal: GARP/ARP path indicated
-
-Diagrams are Mermaid code blocks in Markdown. Rendering note included: "Open in VS Code with Mermaid extension, or paste into mermaid.live to render."
-
-#### Step 8: Summary Report
-
-Generate `collected-data/pre-requisite-report.md`:
-- Pass/fail checklist for every check
-- Warnings and recommendations
-- Blockers that must be resolved before enabling EgressIP
-- The exact `oc` commands to apply labels and create the `EgressIP` CR (ready to copy-paste)
-
-#### Step 9: Checkpoint
-
-Write `collected-data/checkpoint.yaml`:
-```yaml
-runbook: 01-pre-requisite-check
-completed_steps: [0, 1, 2, 3, 4, 5, 6, 7, 8]
-status: complete
-timestamp: <ISO 8601>
-cluster_url: <api url>
-platform: <AWS|BareMetal>
-findings_summary: <one-line>
-```
+- **Version-specific bug assessment** — Tells the user which EgressIP bugs affect their exact z-stream and recommends upgrade before enabling
+- **External test node guide** — Three options (AWS EC2, existing VM, public service) with full scripted setup for AWS
+- **Interactive setup** — Asks 4 questions (namespace, IP, nodes, podSelector), shows available subnets, suggests IPs, generates and validates
+- **Bold safety warnings** — Every mutating action marked with ⛔, reversibility info, requires explicit approval
 
 ---
 
 ## Runbook 2: Diagnostic Troubleshooting
 
-### Purpose
-
-When EgressIP is enabled but external egress is broken, diagnose the root cause and recommend remediation.
-
-### Prerequisites
-
-Same as Runbook 1 (oc CLI, cluster-admin, interactive login).
-
 ### Steps
 
-#### Step 0: RBAC Pre-check
+| Step | Name | What It Does |
+|------|------|-------------|
+| 0 | RBAC Pre-check | Includes pods/exec and pods/log in openshift-ovn-kubernetes |
+| 1 | Environment Detection | Same as Runbook 1 |
+| 2 | Quick Triage (< 2 min) | 3 checks: missing label, unassigned EgressIP, ENI capacity. Skips to fix if hit. |
+| 3 | EgressIP CR Inspection | Validates selectors, detects dual-assignment bug (OCPBUGS-59531) |
+| 4 | Node Validation | Checks assigned node: Ready, not cordoned, labeled, reachability |
+| 5 | Controller Logs | Searches ovnkube-controller for reconciliation errors, allocation failures |
+| 6-quick | `ovn-nbctl show` | Quick NAT overview adapted from community blog |
+| 6a | Logical Router Policies | Priority 102 (east-west) and 100 (egress redirect) |
+| 6b | NAT on Gateway Router | SNAT entry check — missing SNAT is #1 cause of failure |
+| 6c | UDN Branch | Alternate router `GR_<network>_<node>`, priority 95 |
+| 6d | Southbound Flows | NB→SB commit verification |
+| 6e | OVS Flow Table | **The smoking gun**: priority 103 drop / 105 SNAT on `br-ex` |
+| 6f | Stale SNAT / Conntrack | Cross-node SNAT duplicates, dead pod entries, conntrack zone 64000, version-bug correlation |
+| 7 | EgressFirewall Check | Deny rules that silently block after SNAT |
+| 8 | Platform Checks | AWS: ENI secondary IP. Bare metal: ARP, stale GARP bug (OCPBUGS-62273/65618) |
+| 9 | Connectivity Testing | External test node with fallback chain. Comparison test table. |
+| 10 | Diagnosis & Remediation | Decision tree, 11 root causes, exact `oc` fix commands, KB cross-references |
+| 11 | Checkpoint | Saves root cause, confidence, remediation status |
 
-Same as Runbook 1 Step 0, plus:
-```
-oc auth can-i get pods -n openshift-ovn-kubernetes
-oc auth can-i get pods/log -n openshift-ovn-kubernetes
-oc auth can-i create pods/exec -n openshift-ovn-kubernetes
-```
+### Key features
 
-**STOP condition:** If insufficient permissions, output required RBAC YAML.
-
-#### Step 1: Cluster Login & Environment Detection
-
-Same as Runbook 1 Step 1. Save to `collected-data/cluster-info.yaml`.
-
-#### Step 2: Quick Triage (Fast Path)
-
-Check the 3 most common failure causes first. If any hit, skip to Step 10 (Remediation).
-
-**Check A — Missing node label:**
-```
-oc get nodes -l k8s.ovn.org/egress-assignable
-```
-If zero nodes are labeled, the EgressIP has nowhere to be assigned. → Immediate root cause.
-
-**Check B — EgressIP unassigned or assigned to NotReady/cordoned node:**
-```
-oc get egressip -o json | jq '.items[] | {name: .metadata.name, ips: .spec.egressIPs, assignments: .status.items}'
-```
-If `status.items` is empty or the assigned node is NotReady/cordoned (`oc get node <node>` shows `SchedulingDisabled` or `NotReady`), → Immediate root cause.
-
-**Check C — (AWS) Secondary IP not on ENI:**
-```
-oc get node <assigned-node> -o jsonpath='{.metadata.annotations.cloud\.network\.openshift\.io/egress-ipconfig}'
-```
-Parse capacity. If assigned EgressIP count exceeds capacity → Immediate root cause. Generate hand-off `aws ec2 describe-network-interfaces` command for customer to confirm.
-
-**If any check hits:** Skip to Step 10 with the finding. Expected time: under 2 minutes.
-**If no check hits:** Continue to full inspection.
-
-#### Step 3: EgressIP CR Inspection
-
-- `oc get egressip -A -o yaml` — full CR state
-- Check:
-  - `spec.egressIPs` — are the IPs valid and in the correct subnet?
-  - `spec.namespaceSelector` — does it match the target namespace? (`oc get namespace <ns> --show-labels`)
-  - `spec.podSelector` (if set) — does it match target pods? (`oc get pods -n <ns> --show-labels`)
-  - `status.items` — node assignments and their state
-
-**Dual-assignment detection:**
-```
-oc get egressip -A -o json | jq '[.items[].status.items[] | {egressIP, node}] | group_by(.egressIP) | map(select(length > 1))'
-```
-If any EgressIP appears on two nodes simultaneously → Known bug (OCPBUGS-59531 startup syncer race). Immediate root cause.
-
-Save to `collected-data/egressip-cr.yaml`.
-
-#### Step 4: Node Assignment & Reachability Validation
-
-- `oc get node <assigned-node> -o yaml` — full node state
-- Verify node has `k8s.ovn.org/egress-assignable` label
-- Verify node is Ready and not cordoned
-- Check `reachabilityTotalTimeoutSeconds` (from cluster-info)
-- If value is 0, warn: health probes are disabled, failover will not work
-
-Save to `collected-data/node-assignment.yaml`.
-
-#### Step 5: OVN-Kubernetes Controller Logs
-
-This is the highest-signal step for "assigned but not working." Check before inspecting OVN internals.
-
-```
-oc logs -n openshift-ovn-kubernetes -l app=ovnkube-node -c ovnkube-controller --since=1h | grep -iE "egressip|error|reconcil|fail"
-```
-
-Look for:
-- Reconciliation errors (controller sees the CR but fails to write NB database entries)
-- IP allocation failures
-- Node reachability failures
-- Any error mentioning the specific EgressIP address
-
-Save to `collected-data/ovnkube-controller-logs.txt`.
-
-#### Step 6: OVN Internals Inspection
-
-Exec into the ovnkube-node pod on the **assigned egress node**. Target container: `ovnkube-controller` for `ovn-nbctl`/`ovn-sbctl`.
-
-**Identify the correct pod:**
-```
-oc get pods -n openshift-ovn-kubernetes -l app=ovnkube-node -o wide | grep <assigned-node>
-```
-
-**Note on RAFT:** On OCP 4.20, `ovn-nbctl` may require `--no-leader-only` or execution from the RAFT leader pod. If commands return empty, try with the flag.
-
-**Logical router policies:**
-```
-oc exec -n openshift-ovn-kubernetes <pod> -c ovnkube-controller -- ovn-nbctl --no-leader-only lr-policy-list ovn_cluster_router
-```
-Verify:
-- Priority **102** reroute policy exists (east-west exemption) — prevents internal traffic from being redirected to egress node. If missing, internal traffic breaks too.
-- Priority **100** reroute policy exists for the matched pod CIDR, pointing to the assigned egress node's transit switch IP.
-
-**NAT entries on gateway router:**
-```
-oc exec -n openshift-ovn-kubernetes <pod> -c ovnkube-controller -- ovn-nbctl --no-leader-only lr-nat-list GR_<assigned-node>
-```
-Verify a `snat` entry exists with `logical_ip=<pod-cidr>` and `external_ip=<egressIP>`. A missing or mismatched NAT entry is the most common cause of egress failure at the OVN layer.
-
-**UDN branch:** If the affected namespace uses a user-defined network (check: `oc get userdefinednetwork -A`), the NAT and policies live on `GR_<networkname>_<nodename>` instead of `GR_<nodename>`, and the policy priority is **95** instead of 100. Adjust commands accordingly.
-
-**Southbound flow verification (targeted):**
-```
-oc exec -n openshift-ovn-kubernetes <pod> -c ovnkube-controller -- ovn-sbctl --no-leader-only lflow-list | grep -i "<egressIP>\|egress"
-```
-Note: `lflow-list` without filtering is extremely verbose. Always pipe through grep with the specific EgressIP address or "egress" keyword.
-
-**OVS flow table on the egress node:**
-
-> **Bridge name:** On OCP 4.20 AWS the external bridge is `br-ex` (not `breth0` from upstream docs). On bare metal it may be `breth0`. Discover with `ovs-vsctl list-br`.
-> **Container name:** OVS commands use the `ovn-controller` container (not `ovnkube-node` which does not exist on OCP 4.20).
-
-```
-oc exec -n openshift-ovn-kubernetes <pod> -c ovn-controller -- ovs-ofctl dump-flows br-ex | grep -E "priority=(103|104|105)"
-```
-- **Priority 105:** Mark/SNAT rule (`pkt_mark=0x3f0`) — applies the EgressIP SNAT
-- **Priority 104:** Allow rule for local pod subnet — lets local-node pod traffic exit without SNAT
-- **Priority 103:** Drop rule — if the SNAT is absent but the drop rule exists, egress traffic is silently dropped. **This is the exact mechanism that produces the described symptom.**
-
-Save to `collected-data/ovn-internals.yaml`.
-
-#### Step 7: EgressFirewall Conflict Check
-
-```
-oc get egressfirewall -n <affected-namespace> -o yaml
-```
-EgressFirewall ACLs fire **after** EgressIP SNAT in the OVN logical switch egress pipeline. A `deny` rule matching the external destination will silently drop traffic even though EgressIP SNAT was applied correctly.
-
-Cross-reference any deny rules against the external endpoint the customer is trying to reach.
-
-Save to `collected-data/egressfirewall.yaml`.
-
-#### Step 8: Platform-Specific Checks
-
-**AWS path:**
-- Parse `egress-ipconfig` annotation for ENI details and capacity
-- Generate hand-off commands for customer:
-  ```
-  aws ec2 describe-network-interfaces --network-interface-ids <eni-id>
-  aws ec2 describe-security-groups --group-ids <sg-id>
-  aws ec2 describe-route-tables --filters Name=association.subnet-id,Values=<subnet-id>
-  ```
-- Ask customer to paste results; verify EgressIP appears as secondary private IP on the ENI
-
-**Bare metal path:**
-- Check ARP table on assigned node: `oc debug node/<node> -- chroot /host ip neigh show | grep <egressIP>`
-- Check upstream gateway ARP: ask customer to verify the EgressIP's MAC binding on upstream router/switch
-- **Stale GARP bug (OCPBUGS-62273 / OCPBUGS-65618):** After node reboot, ovnkube-controller may sync before the gateway object is populated, leaving no GARP sent. The EgressIP shows assigned in the CR, OVN NAT entries exist, but upstream has no ARP entry. Remediation: restart ovnkube-node pod on the assigned node to force GARP re-send.
-
-Save to `collected-data/platform-checks.yaml`.
-
-#### Step 9: Connectivity Testing
-
-Test from an affected pod. Fallback chain for tools:
-1. `curl -v --max-time 5 http://ifconfig.me` (if available)
-2. `wget -qO- --timeout=5 http://ifconfig.me` (if curl absent)
-3. `cat < /dev/tcp/ifconfig.me/80` (bash built-in, zero dependencies)
-4. `oc debug node/<egress-node> -- chroot /host curl http://ifconfig.me` (uses node tooling)
-
-**Air-gapped fallback:** If external endpoints are unreachable by design, test against a known reachable external endpoint the customer specifies (e.g., their corporate proxy, a bastion host, or an on-prem service outside the cluster). Ask the customer for a target IP/port.
-
-**Comparison test:**
-- Run from a pod matched by the EgressIP selector → should show the EgressIP as source
-- Run from a pod NOT matched → should show the node IP as source
-- If both fail → problem is not EgressIP-specific (broader networking issue)
-- If only the EgressIP pod fails → confirms EgressIP is the cause
-
-**DNS test:**
-```
-oc exec -n <ns> <pod> -- nslookup ifconfig.me
-```
-
-Save to `collected-data/connectivity-test.yaml`.
-
-#### Step 10: Diagnosis & Remediation
-
-Based on all findings, Claude:
-
-1. **Summarizes findings** — what was checked, what was normal, what was abnormal
-2. **Identifies root cause** — with confidence level (high/medium/low)
-3. **Recommends specific fix** — with the exact `oc` commands to execute
-4. **Cross-references knowledge base** — links to relevant KB articles or upstream docs for the identified issue
-
-Common root cause → remediation mapping:
-
-| Root Cause | Remediation |
-|------------|-------------|
-| No nodes labeled `egress-assignable` | `oc label node <node> k8s.ovn.org/egress-assignable=""` |
-| Node NotReady or cordoned | Investigate node health; uncordon if appropriate |
-| ENI capacity exhausted (AWS) | Use a larger instance type or distribute EgressIPs across more nodes |
-| Missing SNAT on gateway router | Check ovnkube-controller logs; restart ovnkube-node pod on assigned node |
-| Priority 103 drop without SNAT | Same as above — OVN NAT not programmed |
-| Dual-assignment bug | Delete and recreate the EgressIP CR; check for OCPBUGS-59531 fix |
-| Stale GARP after reboot | Restart ovnkube-node pod on assigned node to force GARP |
-| EgressFirewall deny rule | Modify EgressFirewall to allow the target destination |
-| Security group blocks outbound (AWS) | Customer modifies security group rules |
-| `reachabilityTotalTimeoutSeconds` is 0 | Set to default (1) or appropriate value |
-| UDN router mismatch | Use correct `GR_<network>_<node>` router in inspection |
-
-Save full diagnosis to `collected-data/diagnosis.yaml` (structured) and `collected-data/diagnosis-summary.md` (human-readable).
-
-#### Step 11: Checkpoint
-
-Write `collected-data/checkpoint.yaml`:
-```yaml
-runbook: 02-diagnostic
-completed_steps: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-status: complete
-timestamp: <ISO 8601>
-cluster_url: <api url>
-platform: <AWS|BareMetal>
-root_cause: <identified cause>
-confidence: <high|medium|low>
-remediation_applied: <true|false>
-```
+- **Quick triage fast path** — Resolves the 3 most common causes in under 2 minutes
+- **OCP 4.20 pod architecture** — Documents that `ovnkube-master` doesn't exist (replaced by `ovnkube-control-plane` + `ovnkube-node`)
+- **Correct container names** — `ovnkube-controller` for OVN commands, `ovn-controller` for OVS commands
+- **Correct bridge name** — `br-ex` on AWS (not `breth0` from upstream docs)
+- **Stale SNAT/conntrack diagnostics** — Cross-node duplicate detection, dead pod cleanup, conntrack flush, OVN reconciliation
+- **Version-specific bug correlation** — Maps symptom + OCP version to specific OCPBUGS with fix versions
+- **`ovn-nbctl show`** — Quick first-look command adapted from Rcarrata blog for OCP 4.20
 
 ---
 
-## Error Handling
+## OCP 4.20 Technical Findings (Validated on Live Cluster)
 
-### Session interruption / token expiry
+Discovered and verified during testing on OCP 4.20.21 AWS:
 
-If Claude loses cluster access mid-diagnostic:
-1. The checkpoint file records which steps completed and key findings
-2. On resume, Claude reads `checkpoint.yaml` and skips completed steps
-3. Re-authentication via `oc login` (interactive)
-
-### Insufficient permissions at any step
-
-- Log which command failed and what permission is needed
-- Continue with remaining steps that don't require the missing permission
-- Include the permission gap in the final report
-
-### `oc debug node/` unavailable
-
-If `system:node-debugger` role is not granted:
-- Skip node-level checks (firewall, ARP, host networking)
-- Document as manual hand-off with pre-formatted commands
-- Note the gap in the final report
+| Finding | Detail |
+|---------|--------|
+| OVS external bridge | `br-ex` (not `breth0` from upstream docs) |
+| OVS container | `ovn-controller` (not `ovnkube-node` — doesn't exist) |
+| OVN container | `ovnkube-controller` (for `ovn-nbctl`, `ovn-sbctl`) |
+| Pod types | `ovnkube-node` (DaemonSet) + `ovnkube-control-plane` (Deployment). No `ovnkube-master`. |
+| OVS SNAT flow | `priority=105,pkt_mark=0x3f0` on `br-ex` with `ct(commit,zone=64000,nat(src=<IP>))` |
+| OVS local allow | `priority=104` for local pod subnet |
+| OVS drop rule | `priority=103` drops unmatched pod egress traffic (the "smoking gun") |
+| Conntrack zone | Zone 64000 for EgressIP SNAT connections |
+| LR policy priorities | 102 (east-west exemption), 100 (egress redirect), 1004 (pod→node-IP reroute) |
+| ENI capacity | Instance-type dependent; available via `cloud.network.openshift.io/egress-ipconfig` annotation |
+| Label removal behavior | Traffic falls back to default SNAT (node IP) — does NOT stop |
+| EgressFirewall + EgressIP | Firewall ACLs fire AFTER SNAT — deny rules block silently |
 
 ---
 
-## Output Format
+## Tested Scenarios
 
-| File | Format | Purpose |
-|------|--------|---------|
-| `cluster-info.yaml` | YAML | Machine-parseable cluster metadata |
-| `node-inventory.yaml` | YAML | Node details, labels, annotations |
-| `network-topology.yaml` | YAML | CIDRs, network config, existing EgressIP/Firewall objects |
-| `ovn-internals.yaml` | YAML | OVN policies, NAT entries, OVS flows |
-| `diagnosis.yaml` | YAML | Structured findings for potential automation |
-| `diagnosis-summary.md` | Markdown | Human-readable summary with recommendations |
-| `pre-requisite-report.md` | Markdown | Pass/fail checklist (Runbook 1 only) |
-| `checkpoint.yaml` | YAML | Resume state |
-| `diagrams/*.md` | Mermaid in Markdown | Network topology diagrams |
-| `*-logs.txt` | Plain text | Raw log excerpts |
+Validated on OCP 4.20.21 AWS (us-east-2) with external EC2 test node:
 
-All files include the sensitivity header:
-```
-# SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted
-```
-
----
-
-## Known OCP 4.20 Considerations
-
-1. **`reachabilityTotalTimeoutSeconds`** (OCP 4.12+) — configurable health probe timeout. Value of 0 disables probes entirely.
-2. **User-Defined Networks (UDN)** — EgressIP supported on primary UDN in OCP 4.20. Different OVN router naming (`GR_<network>_<node>`) and policy priority (95 vs 100).
-3. **Stale GARP bug** — OCPBUGS-62273 (fixed in OCPBUGS-65618 backport). After node reboot, GARP may not be sent for EgressIP.
-4. **Dual-assignment race** — OCPBUGS-59531. During upgrade, startup syncer can assign the same EgressIP to two nodes.
-5. **Control plane EgressIP on AWS** — Unsupported. Must be detected and flagged.
+| Test | Method | Result |
+|------|--------|--------|
+| Single EgressIP on one node | Standard setup | PASS |
+| Multiple EgressIPs on different nodes | 3 NS × 2 workers | PASS |
+| Multiple EgressIPs on same node | 2 EgressIPs on worker-1 | PASS |
+| Namespace isolation | Break one NS, others unaffected | PASS |
+| Label removal → Quick Triage | Runbook 2 Step 2 Check A | PASS — detected in < 2 min |
+| EgressFirewall deny → full diagnostic | Runbook 2 Steps 2-7 | PASS — root cause at Step 7 |
+| OVN SNAT verification | `ovn-nbctl show` + `lr-nat-list` | PASS |
+| OVS flow inspection | `ovs-ofctl dump-flows br-ex` | PASS |
+| Cross-node rerouting | Pod on worker-1, egress via worker-2 | PASS |
+| Recovery after fix | Re-label / remove firewall | PASS — < 5 sec recovery |
