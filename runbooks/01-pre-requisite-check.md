@@ -37,6 +37,14 @@ Every file written under `collected-data/` MUST begin with:
 
 ---
 
+## IMPORTANT: Do Not Assume Network Topology
+
+> **Every cluster is different.** Node IPs, pod CIDRs, service CIDRs, subnets, ENI configurations, and EgressIP addresses vary between deployments. This runbook discovers all values dynamically from the live cluster. **Never hardcode or assume IP addresses.**
+>
+> Any IP addresses shown in examples (e.g., `10.128.0.0/14`, `192.168.1.100`) are illustrative only. Always use the actual values discovered from the cluster.
+
+---
+
 ## Step 0: RBAC Pre-check
 
 ### Purpose
@@ -968,6 +976,151 @@ graph LR
     %% If UDN exists:
     %% Note: Router is GR_<network>_<node>, reroute priority is 95
 \```
+```
+
+---
+
+## Step 7b: External Test Node Setup Guide
+
+### Purpose
+
+To verify EgressIP is working, you need an endpoint **outside the OCP cluster** that can report the source IP of incoming requests. This section guides the setup of an external test node.
+
+### Why You Need This
+
+Without an external test node, you cannot confirm:
+- The source IP actually changes from the node IP to the EgressIP
+- Traffic from different namespaces uses different EgressIPs
+- EgressIP failover changes the source IP correctly
+
+### Option A: AWS — Launch an EC2 instance in the same VPC (Recommended for AWS clusters)
+
+> **⛔ INFRASTRUCTURE MODIFICATION — Creating AWS EC2 instance**
+> This creates a new EC2 instance in the cluster's VPC. It incurs AWS charges (t3.micro ~$0.01/hr).
+> **Reversible:** Yes — `aws ec2 terminate-instances --instance-ids <ID>`
+> **Action:** Get explicit approval from the user before creating.
+
+**Step 1: Discover the cluster's VPC and a public subnet**
+
+These values come from the cluster — do not assume them:
+
+```bash
+# Get the VPC ID (from any cluster node's instance)
+INSTANCE_ID=$(oc get machines -n openshift-machine-api -o jsonpath='{.items[0].status.providerStatus.instanceId}')
+VPC_ID=$(aws ec2 describe-instances --instance-ids $INSTANCE_ID --query 'Reservations[].Instances[].VpcId' --output text)
+echo "VPC: $VPC_ID"
+
+# Get a public subnet in the same VPC
+PUBLIC_SUBNET=$(aws ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC_ID" "Name=map-public-ip-on-launch,Values=true" --query 'Subnets[0].SubnetId' --output text)
+echo "Public subnet: $PUBLIC_SUBNET"
+
+# Get the VPC CIDR (for security group rules)
+VPC_CIDR=$(aws ec2 describe-vpcs --vpc-ids $VPC_ID --query 'Vpcs[0].CidrBlock' --output text)
+echo "VPC CIDR: $VPC_CIDR"
+```
+
+**Step 2: Create a security group and EC2 instance**
+
+```bash
+# Create security group
+SG_ID=$(aws ec2 create-security-group --group-name egressip-test-node --description "EgressIP test external node" --vpc-id $VPC_ID --query 'GroupId' --output text)
+aws ec2 authorize-security-group-ingress --group-id $SG_ID --protocol tcp --port 8080 --cidr $VPC_CIDR
+aws ec2 authorize-security-group-ingress --group-id $SG_ID --protocol tcp --port 22 --cidr 0.0.0.0/0
+
+# Find latest Amazon Linux AMI
+AMI_ID=$(aws ec2 describe-images --owners amazon --filters "Name=name,Values=al2023-ami-2023*-x86_64" "Name=state,Values=available" --query 'Images | sort_by(@, &CreationDate) | [-1].ImageId' --output text)
+
+# Create key pair
+aws ec2 create-key-pair --key-name egressip-test-key --query 'KeyMaterial' --output text > /tmp/egressip-test-key.pem
+chmod 600 /tmp/egressip-test-key.pem
+
+# Launch instance with user-data that starts an HTTP server returning caller's IP
+cat > /tmp/egressip-test-userdata.sh << 'USERDATA'
+#!/bin/bash
+yum install -y python3
+cat > /home/ec2-user/server.py << 'PYEOF'
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, datetime
+class IPHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        response = json.dumps({"your_ip": self.client_address[0], "timestamp": datetime.datetime.utcnow().isoformat(), "message": "EgressIP test server"})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(response.encode())
+    def log_message(self, format, *args):
+        print(f"{self.client_address[0]} - {args[0]}")
+HTTPServer(("0.0.0.0", 8080), IPHandler).serve_forever()
+PYEOF
+nohup python3 /home/ec2-user/server.py > /home/ec2-user/server.log 2>&1 &
+USERDATA
+
+INSTANCE_ID=$(aws ec2 run-instances --image-id $AMI_ID --instance-type t3.micro --key-name egressip-test-key --security-group-ids $SG_ID --subnet-id $PUBLIC_SUBNET --user-data file:///tmp/egressip-test-userdata.sh --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=egressip-test-node}]' --query 'Instances[0].InstanceId' --output text)
+echo "Instance: $INSTANCE_ID"
+
+# Wait for it to be ready
+aws ec2 wait instance-status-ok --instance-ids $INSTANCE_ID
+
+# Get its private IP
+TEST_NODE_IP=$(aws ec2 describe-instances --instance-ids $INSTANCE_ID --query 'Reservations[].Instances[].PrivateIpAddress' --output text)
+echo "External test node IP: $TEST_NODE_IP"
+```
+
+**Step 3: Test connectivity from a pod**
+
+```bash
+oc exec -n <NAMESPACE> <POD> -- curl -s --max-time 10 http://$TEST_NODE_IP:8080
+```
+
+The response `your_ip` field shows what source IP the external node sees.
+
+### Option B: Bare metal / vSphere — Use an existing VM or machine outside the cluster
+
+If you already have a VM or machine that:
+- Is reachable from the cluster nodes (same network segment or routed)
+- Can run a simple HTTP server
+
+**Set up the test server on that machine:**
+
+```bash
+# Install Python 3 if not present
+# Then run:
+python3 -c '
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import json, datetime
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        r = json.dumps({"your_ip": self.client_address[0], "timestamp": datetime.datetime.utcnow().isoformat()})
+        self.send_response(200)
+        self.send_header("Content-Type","application/json")
+        self.end_headers()
+        self.wfile.write(r.encode())
+HTTPServer(("0.0.0.0", 8080), H).serve_forever()
+'
+```
+
+Then test from a pod:
+
+```bash
+oc exec -n <NAMESPACE> <POD> -- curl -s --max-time 10 http://<VM_IP>:8080
+```
+
+### Option C: No external node available — use a public service
+
+If you cannot set up an external node, use a public IP echo service:
+
+```bash
+oc exec -n <NAMESPACE> <POD> -- curl -s --max-time 10 http://ifconfig.me
+```
+
+> **Limitation:** On AWS, traffic to the public internet goes through a NAT gateway, which masks the source IP. You will see the NAT gateway's IP, NOT the EgressIP. This option only works on bare metal or when the cluster has direct internet access without NAT.
+
+### Cleanup (AWS)
+
+```bash
+aws ec2 terminate-instances --instance-ids $INSTANCE_ID
+aws ec2 delete-security-group --group-id $SG_ID
+aws ec2 delete-key-pair --key-name egressip-test-key
 ```
 
 ---

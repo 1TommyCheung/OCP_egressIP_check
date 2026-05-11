@@ -18,6 +18,16 @@ Every file written under `collected-data/` MUST begin with:
 
 ---
 
+## IMPORTANT: Do Not Assume Network Topology
+
+> **Every cluster is different.** Node IPs, pod CIDRs, service CIDRs, subnets, ENI configurations, and EgressIP addresses vary between deployments. This runbook discovers all values dynamically from the live cluster in Step 1. **Never hardcode or assume IP addresses.**
+>
+> Any IP addresses shown in examples (e.g., `10.128.0.0/14`, `192.168.1.100`) are illustrative only. Always use the actual values discovered from the cluster.
+>
+> **External test node:** Step 9 (Connectivity Testing) requires an endpoint outside the OCP cluster to verify the source IP. See Runbook 1 Step 7b for setup instructions. If no external node is available, ask the user to provide a reachable external IP/port, or use `ifconfig.me` (with the NAT gateway limitation on AWS).
+
+---
+
 ## Step 0: RBAC Pre-check
 
 ### Purpose
@@ -653,10 +663,10 @@ oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovnkube-controller -- ovn-n
 This shows all NAT entries referencing the EgressIP in a human-readable format. Example healthy output:
 
 ```
-    nat 9d3a113d-61fd-4ca2-9fb1-fd992df32c9c
-        external ip: "10.0.12.200"
+    nat 9d3a113d-...
+        external ip: "<EGRESS_IP>"          # e.g., "10.0.12.200"
         external port(s): "32768-60999"
-        logical ip: "10.131.0.12"
+        logical ip: "<POD_IP>"              # e.g., "10.131.0.12"
         type: "snat"
 ```
 
@@ -678,8 +688,8 @@ This policy MUST exist. It prevents internal cluster traffic (pod-to-pod, pod-to
 
 Example (what to look for):
 ```
-102  ip4.src == 10.128.0.0/14 && ip4.dst == 10.128.0.0/14  allow
-102  ip4.src == 10.128.0.0/14 && ip4.dst == 172.30.0.0/16   allow
+102  ip4.src == <POD_CIDR> && ip4.dst == <POD_CIDR>  allow        # e.g., 10.128.0.0/14
+102  ip4.src == <POD_CIDR> && ip4.dst == <SERVICE_CIDR>   allow    # e.g., 172.30.0.0/16
 ```
 
 **Priority 100 — Egress redirect policy:**
@@ -687,10 +697,10 @@ This policy MUST exist for the affected namespace/pod CIDR. It reroutes matched 
 
 Example (what to look for):
 ```
-100  ip4.src == 10.128.2.15  reroute 100.64.0.4
+100  ip4.src == <POD_IP>  reroute <TRANSIT_SWITCH_IP>     # e.g., 10.128.2.15 → 100.64.0.4
 ```
 
-Where `10.128.2.15` is the pod IP and `100.64.0.4` is the transit switch IP of the egress node.
+Where `<POD_IP>` is the matched pod's IP and `<TRANSIT_SWITCH_IP>` is the transit switch IP of the assigned egress node. These values come from the live cluster — discover them, don't assume.
 
 | Condition | Result |
 |-----------|--------|
@@ -715,7 +725,7 @@ Look for an SNAT entry where:
 Example (what to look for):
 ```
 TYPE    EXTERNAL_IP      LOGICAL_IP       EXTERNAL_MAC  LOGICAL_PORT
-snat    192.168.1.100    10.128.2.15
+snat    <EGRESS_IP>    <POD_IP>       # e.g., snat 192.168.1.100 10.128.2.15
 ```
 
 | Condition | Result |
@@ -931,7 +941,7 @@ oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovn-controller -- \
 
 **Healthy conntrack entry:**
 ```
-tcp 6 92 TIME_WAIT src=10.0.12.200 dst=10.0.97.8 sport=46580 dport=8080 src=10.0.97.8 dst=10.0.12.200 sport=8080 dport=46580 [ASSURED] mark=1 zone=64000
+tcp 6 92 TIME_WAIT src=<EGRESS_IP> dst=<EXTERNAL_IP> sport=46580 dport=8080 src=<EXTERNAL_IP> dst=<EGRESS_IP> sport=8080 dport=46580 [ASSURED] mark=1 zone=64000
 ```
 
 **Stale indicators:**
@@ -1243,15 +1253,25 @@ platform_checks:
 
 Perform end-to-end connectivity tests to confirm whether EgressIP-affected pods can reach external destinations, and compare against non-EgressIP pods to isolate the failure.
 
+### External Test Node
+
+To verify the source IP change, you need an endpoint **outside the OCP cluster** that reports the caller's source IP. Options:
+
+1. **Dedicated test node** (best) — See Runbook 1 Step 7b for setup. An EC2 instance (AWS) or VM (bare metal) running a simple HTTP server that returns `{"your_ip": "<caller_ip>"}`.
+2. **Customer-provided endpoint** — Ask: "Do you have a machine outside the cluster we can curl to verify the source IP?" Any HTTP server that logs or returns the client IP works.
+3. **Public service** (last resort) — `ifconfig.me` or `icanhazip.com`. **Limitation on AWS:** NAT gateway masks the source IP, so you'll see the NAT IP, not the EgressIP.
+
+Ask the user which option is available. If no external node exists and the user wants to set one up, follow the instructions in Runbook 1 Step 7b.
+
 ### Tool Fallback Chain
 
-Not all clusters have the same tools available. Try in this order:
+Not all pod images have the same tools. Try in this order:
 1. `curl` — preferred, shows HTTP response and source IP
 2. `wget` — fallback if curl is not in the pod image
 3. `/dev/tcp` — bash built-in, works in minimal images
 4. `oc debug node/` — last resort, tests from node context
 
-**Air-gapped fallback:** If the cluster cannot reach public IP-check services (ifconfig.me, icanhazip.com), ask the customer for a reachable external target (e.g., a corporate proxy or known-reachable endpoint).
+**Air-gapped fallback:** If the cluster cannot reach public IP-check services, ask the customer for a reachable external target (corporate proxy, bastion host, on-prem service).
 
 ### Commands
 
