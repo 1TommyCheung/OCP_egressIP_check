@@ -1,0 +1,64 @@
+# OCP 4.20 EgressIP Diagnostic Runbooks
+
+## What This Project Is
+
+Two Claude-driven diagnostic runbooks for OpenShift Container Platform 4.20 EgressIP issues, backed by a local knowledge base. Claude follows these runbooks interactively on live customer clusters.
+
+## How to Use
+
+### Before EgressIP is enabled (pre-requisite validation)
+1. Read `runbooks/01-pre-requisite-check.md` from start to finish before running any commands
+2. Read relevant knowledge base files in `knowledge-base/` for context on expected behavior
+3. Follow the runbook step-by-step, saving all outputs to `collected-data/`
+
+### When EgressIP is broken (diagnostic troubleshooting)
+1. Read `runbooks/02-diagnostic.md` from start to finish before running any commands
+2. Read relevant knowledge base files in `knowledge-base/` for context on failure modes
+3. Follow the runbook step-by-step, starting with the Quick Triage fast path
+4. Cross-reference findings against `knowledge-base/troubleshooting/` articles
+
+### Resuming an interrupted session
+1. Read `collected-data/checkpoint.yaml` to see which steps were completed
+2. Skip completed steps and continue from where you left off
+3. Re-authenticate with `oc login` if the session expired
+
+## Hard Rules
+
+### Security — NEVER VIOLATE THESE
+- **NEVER** persist authentication tokens, bearer tokens, OAuth tokens, passwords, kubeconfig contents, or `Authorization:` headers to any file in this project
+- **NEVER** copy or echo the contents of `~/.kube/config` into any project file
+- All files saved to `collected-data/` MUST include this header as the first line:
+  `# SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted`
+- Strip bearer tokens and secrets from all command output before saving
+
+### Read-Only Diagnostics
+- **NEVER** execute OVN/OVS write commands during diagnostics. Forbidden commands include:
+  - `ovn-nbctl set`, `ovn-nbctl create`, `ovn-nbctl destroy`
+  - `ovs-vsctl del-flows`, `ovs-vsctl add-flow`, `ovs-ofctl mod-flows`
+  - Any command that modifies cluster networking state
+- All diagnostic commands are strictly read-only inspection
+- If a remediation step requires a write operation, present the command to the user and ask for explicit confirmation before executing
+
+### Data Handling
+- Write checkpoint state to `collected-data/checkpoint.yaml` after completing each runbook step
+- Save all command outputs to `collected-data/` as YAML (structured data) or TXT (raw logs)
+- Generate diagrams as Mermaid code blocks in Markdown files under `diagrams/`
+
+## Knowledge Base
+
+The `knowledge-base/` directory contains offline copies of EgressIP documentation:
+- `official-docs/` — Red Hat product docs for OCP 4.16–4.20, ROSA, OKD
+- `troubleshooting/` — Red Hat KB articles for common EgressIP issues
+- `upstream/` — OVN-Kubernetes design docs and source code walkthroughs
+- `community/` — Hands-on blog posts with debugging commands
+
+Read the relevant knowledge base files BEFORE running diagnostic commands. The cluster may be air-gapped, so you cannot fetch documentation at runtime.
+
+## Key OCP 4.20 Facts
+
+- **CNI:** OVN-Kubernetes (default since 4.12+). Do NOT use SDN commands (`oc get hostsubnet`, etc.)
+- **EgressIP health probes:** TCP port 9, configurable via `reachabilityTotalTimeoutSeconds` (0 disables)
+- **UDN support:** EgressIP on primary user-defined networks uses different router naming (`GR_<network>_<node>`) and policy priority (95 vs 100)
+- **Known bugs:** OCPBUGS-59531 (dual-assignment race), OCPBUGS-62273/65618 (stale GARP after reboot)
+- **AWS:** Control plane EgressIP is unsupported. `aws` CLI is not available — generate hand-off commands for the customer
+- **Node debug:** `oc debug node/` requires `system:node-debugger` role — fall back to manual hand-off if unavailable
