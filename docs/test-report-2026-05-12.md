@@ -163,9 +163,63 @@ The "traffic stops" symptom specifically occurs when the EgressIP is assigned bu
 aws ec2 terminate-instances --instance-ids i-0505c5709f7e0171f
 aws ec2 delete-security-group --group-id sg-00437d8290879c5f9
 aws ec2 delete-key-pair --key-name egressip-test-key
-oc delete egressip egressip-test
+oc delete egressip egressip-test egressip-app-b egressip-app-c
 oc delete pod test-pod -n egressip-test
+oc delete pod test-pod-b -n egressip-app-b
+oc delete pod test-pod-c -n egressip-app-c
 oc delete pod baseline-pod -n default
-oc delete namespace egressip-test
+oc delete namespace egressip-test egressip-app-b egressip-app-c
 oc label node ip-10-0-12-250.us-east-2.compute.internal k8s.ovn.org/egress-assignable-
+oc label node ip-10-0-49-162.us-east-2.compute.internal k8s.ovn.org/egress-assignable-
 ```
+
+---
+
+## Phase 4: Multi-Namespace Multi-Node Test
+
+### Setup
+
+| Namespace | EgressIP | Assigned Node | Purpose |
+|-----------|----------|---------------|---------|
+| `egressip-test` | 10.0.12.200 | worker-1 (10.0.12.250) | Existing — single EgressIP on node |
+| `egressip-app-b` | 10.0.49.200 | worker-2 (10.0.49.162) | Different node, different subnet |
+| `egressip-app-c` | 10.0.12.201 | worker-1 (10.0.12.250) | Second EgressIP on same node |
+
+### Verification Matrix
+
+| Pod | Namespace | Expected Source IP | Actual Source IP | Result |
+|-----|-----------|-------------------|-----------------|--------|
+| test-pod | egressip-test | 10.0.12.200 | **10.0.12.200** | PASS |
+| test-pod-b | egressip-app-b | 10.0.49.200 | **10.0.49.200** | PASS |
+| test-pod-c | egressip-app-c | 10.0.12.201 | **10.0.12.201** | PASS |
+| baseline-pod | default | 10.0.12.250 (node IP) | **10.0.12.250** | PASS |
+
+### OVN State Verification
+
+| Gateway Router | Expected SNAT entries | Actual | Result |
+|----------------|----------------------|--------|--------|
+| GR_worker-1 | 10.0.12.200 → 10.131.0.12, 10.0.12.201 → 10.131.0.15 | Match | PASS |
+| GR_worker-2 | 10.0.49.200 → 10.131.0.14 | Match | PASS |
+| No stale SNAT on any GR | No EgressIP on non-assigned GRs | Clean | PASS |
+
+### Isolation Test
+
+**Action:** Removed `egress-assignable` label from worker-2.
+
+| Check | Expected | Actual | Result |
+|-------|----------|--------|--------|
+| NS-B EgressIP status | Unassigned (empty) | `[]` | PASS |
+| NS-B connectivity | Fallback to node IP | 10.0.12.250 (fallback) | PASS |
+| NS-A (worker-1) still works | 10.0.12.200 | 10.0.12.200 | PASS |
+| NS-C (worker-1) still works | 10.0.12.201 | 10.0.12.201 | PASS |
+
+**Recovery:** Re-labeled worker-2. NS-B recovered to 10.0.49.200 within 5 seconds.
+
+### What This Validated
+
+1. Multiple EgressIPs on different nodes with different subnets — PASS
+2. Multiple EgressIPs on the same node (different source IPs per namespace) — PASS
+3. Cross-node OVN rerouting (pod on worker-1, egress through worker-2) — PASS
+4. ENI capacity (worker-1 holds 2 secondary IPs simultaneously) — PASS
+5. Namespace isolation (breaking one EgressIP doesn't affect others) — PASS
+6. EgressIP failover recovery on re-labeling — PASS
