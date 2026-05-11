@@ -761,11 +761,20 @@ Look for logical flows that reference the EgressIP address. Their presence confi
 
 ### 6e: OVS Flow Table — THE SMOKING GUN
 
-This is the final data-plane check. OVS flow rules on `breth0` are where SNAT actually happens at the packet level.
+This is the final data-plane check. OVS flow rules on the external bridge are where SNAT actually happens at the packet level.
+
+> **Bridge name:** On OCP 4.20 AWS, the external bridge is `br-ex` (not `breth0` which appears in some upstream docs). Verify with: `ovs-vsctl list-br`. On bare metal it may be `breth0` — check before running.
+
+> **Container name:** The OVS commands run in the `ovn-controller` container (not `ovnkube-node` which does not exist on OCP 4.20).
 
 ```bash
-oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovnkube-node -- ovs-ofctl dump-flows breth0 2>&1 | grep -E "priority=(103|105)"
+oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovn-controller -- ovs-ofctl dump-flows br-ex 2>&1 | grep -E "priority=(103|104|105)"
 ```
+
+> If unsure of the bridge name, discover it first:
+> ```bash
+> oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovn-controller -- ovs-vsctl list-br
+> ```
 
 Two critical flow priorities:
 

@@ -4,3 +4,4 @@ collected-data/*
 
 # OS files
 .DS_Store
+.superpowers/

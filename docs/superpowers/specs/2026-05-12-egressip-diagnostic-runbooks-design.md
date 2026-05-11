@@ -372,10 +372,15 @@ oc exec -n openshift-ovn-kubernetes <pod> -c ovnkube-controller -- ovn-sbctl --n
 Note: `lflow-list` without filtering is extremely verbose. Always pipe through grep with the specific EgressIP address or "egress" keyword.
 
 **OVS flow table on the egress node:**
+
+> **Bridge name:** On OCP 4.20 AWS the external bridge is `br-ex` (not `breth0` from upstream docs). On bare metal it may be `breth0`. Discover with `ovs-vsctl list-br`.
+> **Container name:** OVS commands use the `ovn-controller` container (not `ovnkube-node` which does not exist on OCP 4.20).
+
 ```
-oc exec -n openshift-ovn-kubernetes <pod> -c ovnkube-node -- ovs-ofctl dump-flows breth0 | grep -E "priority=(103|105)"
+oc exec -n openshift-ovn-kubernetes <pod> -c ovn-controller -- ovs-ofctl dump-flows br-ex | grep -E "priority=(103|104|105)"
 ```
 - **Priority 105:** Mark/SNAT rule (`pkt_mark=0x3f0`) — applies the EgressIP SNAT
+- **Priority 104:** Allow rule for local pod subnet — lets local-node pod traffic exit without SNAT
 - **Priority 103:** Drop rule — if the SNAT is absent but the drop rule exists, egress traffic is silently dropped. **This is the exact mechanism that produces the described symptom.**
 
 Save to `collected-data/ovn-internals.yaml`.
