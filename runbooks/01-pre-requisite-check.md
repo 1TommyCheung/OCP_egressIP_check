@@ -1265,6 +1265,179 @@ oc apply -f egressip.yaml
 
 ---
 
+## Step 8b: Interactive EgressIP Setup
+
+### Purpose
+
+If all pre-requisite checks pass and the user wants to enable EgressIP, guide them through setup interactively. Ask questions to understand their requirements, generate the exact `oc` commands, let the user execute them (or execute with approval), then validate each step.
+
+### Question 1: Which namespace(s) need EgressIP?
+
+Ask the user:
+> "Which namespace(s) should use EgressIP? I'll check that they exist and have the right labels."
+
+Validate each namespace exists:
+```bash
+oc get namespace <NAMESPACE> --show-labels
+```
+
+If the namespace doesn't have a suitable label for the namespaceSelector, suggest adding one:
+
+> **⛔ CLUSTER MODIFICATION — Adding label to namespace `<NAMESPACE>`**
+> ```bash
+> oc label namespace <NAMESPACE> egress=enabled
+> ```
+
+### Question 2: What EgressIP address(es)?
+
+Ask the user:
+> "What IP address do you want to use as the EgressIP? It must be in the same subnet as one of the egress-assignable worker nodes."
+
+Show them the available subnets from Step 2:
+```bash
+# Recap available worker subnets
+for node in $(oc get nodes -l k8s.ovn.org/egress-assignable -o jsonpath='{.items[*].metadata.name}'); do
+  SUBNET=$(oc get node $node -o jsonpath='{.metadata.annotations.cloud\.network\.openshift\.io/egress-ipconfig}' 2>/dev/null | jq -r '.[0].ifaddr.ipv4 // empty')
+  NODE_IP=$(oc get node $node -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
+  echo "Node: $node | IP: $NODE_IP | Subnet: $SUBNET"
+done
+```
+
+If the user doesn't have a specific IP, suggest one:
+> "Based on the node subnet `<SUBNET>`, you could use an unused IP like `<SUGGESTED_IP>`. Want me to verify it's available?"
+
+Verify the IP is not in use:
+```bash
+# Check no existing EgressIP uses it
+oc get egressip -A -o json | jq -r '.items[].spec.egressIPs[]' | grep "<PROPOSED_IP>" && echo "CONFLICT" || echo "Available"
+```
+
+### Question 3: Which worker nodes should be egress-assignable?
+
+Ask the user:
+> "Which worker nodes should handle EgressIP traffic? I recommend at least 2 for high availability. Here are the available workers:"
+
+```bash
+oc get nodes -l node-role.kubernetes.io/worker -l '!node-role.kubernetes.io/master' -o wide --no-headers
+```
+
+If nodes are not already labeled:
+
+> **⛔ CLUSTER MODIFICATION — Labeling node(s) as egress-assignable**
+> This enables the node(s) to host EgressIP addresses. OVN will start health-probing these nodes.
+> ```bash
+> oc label node <NODE_1> k8s.ovn.org/egress-assignable=""
+> oc label node <NODE_2> k8s.ovn.org/egress-assignable=""
+> ```
+
+### Question 4: Any podSelector needed?
+
+Ask the user:
+> "Should ALL pods in the namespace use the EgressIP, or only specific pods? If specific, what label identifies them?"
+
+- **All pods:** No podSelector needed (default)
+- **Specific pods:** Need a `podSelector.matchLabels` — verify matching pods exist:
+  ```bash
+  oc get pods -n <NAMESPACE> -l <LABEL_KEY>=<LABEL_VALUE> --no-headers
+  ```
+
+### Generate the EgressIP CR
+
+Based on the answers above, generate the exact YAML:
+
+```bash
+cat << 'EOF'
+apiVersion: k8s.ovn.org/v1
+kind: EgressIP
+metadata:
+  name: <NAME>
+spec:
+  egressIPs:
+    - "<EGRESS_IP>"
+  namespaceSelector:
+    matchLabels:
+      <LABEL_KEY>: "<LABEL_VALUE>"
+EOF
+```
+
+Present it to the user:
+> "Here is the EgressIP configuration based on your answers. Review it carefully:"
+
+Show the YAML and explain:
+> - **egressIPs:** `<IP>` — this will be the source IP for all external traffic from the selected pods
+> - **namespaceSelector:** matches namespace `<NS>` (label: `<KEY>=<VALUE>`)
+> - **Expected assignment:** OVN will assign this to node `<NODE>` (subnet `<SUBNET>`)
+> - **Impact:** All external traffic from matched pods will immediately change source IP
+
+### Apply with approval
+
+> **⛔ CLUSTER MODIFICATION — Creating EgressIP Custom Resource**
+> **This changes production traffic immediately upon creation.**
+
+```bash
+oc apply -f - << 'EOF'
+<generated YAML>
+EOF
+```
+
+### Validate after applying
+
+**Step V1: Check EgressIP assigned**
+```bash
+oc get egressip <NAME> -o json | jq '.status.items'
+```
+Expected: EgressIP appears with an assigned node. If `status.items` is empty, check:
+- Node is labeled and reachable
+- IP is in the correct subnet
+- Check controller logs: `oc logs -n openshift-ovn-kubernetes -l app=ovnkube-node -c ovnkube-controller --since=2m | grep -i egress`
+
+**Step V2: Check OVN SNAT programmed**
+```bash
+OVN_POD=$(oc get pods -n openshift-ovn-kubernetes -l app=ovnkube-node -o wide --no-headers | grep <ASSIGNED_NODE> | awk '{print $1}')
+oc exec -n openshift-ovn-kubernetes $OVN_POD -c ovnkube-controller -- ovn-nbctl --no-leader-only show 2>&1 | grep -B1 -A3 "<EGRESS_IP>"
+```
+Expected: `snat` entry with the EgressIP as `external ip` and pod IP as `logical ip`.
+
+**Step V3: Test with external node (if available)**
+
+If an external test node was set up in Step 7b:
+```bash
+oc exec -n <NAMESPACE> <POD> -- curl -s --max-time 10 http://<EXTERNAL_NODE_IP>:8080
+```
+Expected: `your_ip` shows the EgressIP, not the node IP.
+
+If no external node, test with comparison:
+```bash
+# From EgressIP namespace
+oc exec -n <NAMESPACE> <POD> -- curl -s --max-time 10 http://ifconfig.me
+
+# From a different namespace (no EgressIP)
+oc exec -n default <OTHER_POD> -- curl -s --max-time 10 http://ifconfig.me
+```
+The IPs should be different (EgressIP vs node IP). On AWS with NAT gateway, both may show the NAT IP — use the external test node for definitive verification.
+
+**Step V4: Save validation results**
+```yaml
+# SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted
+egressip_setup:
+  timestamp: "<ISO-8601>"
+  egressip_name: "<NAME>"
+  egressip_address: "<IP>"
+  assigned_node: "<NODE>"
+  namespace: "<NAMESPACE>"
+  validation:
+    cr_assigned: <true|false>
+    ovn_snat_present: <true|false>
+    external_test: "<passed|failed|skipped>"
+    source_ip_verified: "<EGRESS_IP|NODE_IP|NAT_IP>"
+```
+
+### If setup fails
+
+If the EgressIP doesn't assign or traffic doesn't work after setup, switch to **Runbook 2 (Diagnostic Troubleshooting)** to diagnose the issue.
+
+---
+
 ## Step 9: Checkpoint
 
 ### Purpose
