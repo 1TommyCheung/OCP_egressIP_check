@@ -9,6 +9,24 @@ This runbook captures cluster state, generates network topology diagrams, and pr
 
 ---
 
+## SAFETY RULES — READ BEFORE EXECUTING
+
+> **This runbook is primarily READ-ONLY.** The diagnostic steps only run `oc get`, `oc auth can-i`, `oc exec` (read commands), and `oc debug node/` (read-only inspection).
+>
+> **Any action that MODIFIES the cluster or infrastructure is clearly marked with:**
+>
+> **⛔ CLUSTER MODIFICATION** — means this action changes cluster state (e.g., labeling nodes, creating resources)
+>
+> **⛔ INFRASTRUCTURE MODIFICATION** — means this action changes AWS/cloud infrastructure (e.g., creating EC2 instances, modifying security groups)
+>
+> **Rules:**
+> 1. **NEVER bypass permission prompts.** Every non-read action must be presented to the user with an exact description of what will change.
+> 2. **NEVER assume approval.** Wait for explicit "yes" or "go ahead" from the user before executing any modification.
+> 3. **ALWAYS state what you are about to do BEFORE doing it**, including the exact command, what resource it affects, and whether it is reversible.
+> 4. If the user says "no" or "skip", move to the next step without executing the modification.
+
+---
+
 ## Collected-Data File Convention
 
 Every file written under `collected-data/` MUST begin with:
@@ -79,7 +97,11 @@ subjects:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Apply with:
+> **⛔ CLUSTER MODIFICATION — Creating RBAC ClusterRoleBinding**
+> This command creates a `ClusterRoleBinding` granting cluster-admin to the specified user.
+> **What changes:** A new RBAC binding is added to the cluster. This grants full admin access.
+> **Reversible:** Yes — `oc delete clusterrolebinding egressip-diag-admin`
+> **Action:** Present this to the customer and get explicit approval before applying.
 
 ```bash
 oc apply -f egressip-diag-admin-crb.yaml
@@ -244,7 +266,13 @@ Look for:
 - SNAT `external_ip` showing a **node IP** instead of the EgressIP (stale fallback — OCPBUGS-15140)
 - SNAT `logical_ip` referencing a pod IP that no longer exists (stale entry — OCPBUGS-7317)
 
-If any stale entries are found, remediate by restarting the ovnkube-node pod on the affected node:
+If any stale entries are found:
+
+> **⛔ CLUSTER MODIFICATION — Restarting ovnkube-node pod**
+> This deletes the ovnkube-node pod on the affected node to force OVN database reconciliation.
+> **What changes:** The DaemonSet recreates the pod. During restart (~30-60s), the node experiences brief networking disruption. All OVN SNAT entries, router policies, and GARP are rebuilt.
+> **Reversible:** Yes — the pod is recreated automatically by the DaemonSet.
+> **Action:** Inform the user exactly which pod on which node will be restarted, and get explicit approval.
 
 ```bash
 oc delete pod <OVNKUBE_NODE_POD> -n openshift-ovn-kubernetes
@@ -494,6 +522,11 @@ Review the value captured in Step 1:
 
 **4b. Bare metal — check firewall rules**
 
+> **⛔ CLUSTER MODIFICATION — `oc debug node/` creates a temporary privileged pod**
+> Each `oc debug node/` command creates a short-lived privileged debug pod on the target node. The pod runs the specified command and is automatically deleted when done.
+> **What changes:** A temporary pod is created and destroyed. No persistent changes to the node. However, this requires the `system:node-debugger` ClusterRole and creates a pod with host access.
+> **Action:** Inform the user that debug pods will be created on the specified nodes, and get approval before running.
+
 For each egress-assignable node:
 
 ```bash
@@ -525,8 +558,14 @@ aws ec2 describe-security-groups --group-ids <SG_ID> \
   --query 'SecurityGroups[].IpPermissions[?IpProtocol==`icmp`]'
 ```
 
+> **⛔ INFRASTRUCTURE MODIFICATION — Modifying AWS Security Group**
+> The command below adds an ICMP ingress rule to the node's security group. This is an AWS infrastructure change.
+> **What changes:** A new inbound rule allowing ICMP type 3 (unreachable) from the VPC CIDR is added to the specified security group. This enables OVN health probes to detect the node.
+> **Reversible:** Yes — `aws ec2 revoke-security-group-ingress` with the same parameters.
+> **Action:** This is a HAND-OFF command for the customer to run. Present it with full explanation and let the customer decide whether to execute it.
+
 ```bash
-# If ICMP is not allowed, add the rule:
+# If ICMP is not allowed, add the rule (CUSTOMER EXECUTES — not Claude):
 aws ec2 authorize-security-group-ingress --group-id <SG_ID> \
   --ip-permissions IpProtocol=icmp,FromPort=3,ToPort=3,IpRanges='[{CidrIp=<VPC_CIDR>,Description="Allow ICMP unreachable for OVN EgressIP probes"}]'
 ```
@@ -997,13 +1036,27 @@ Save to `collected-data/pre-requisite-report.md`:
 
 ## Ready-to-Apply Commands
 
+> **ALL commands in this section are CLUSTER MODIFICATIONS. Do NOT execute any of them without explicit user approval.**
+
 ### Label nodes for egress (if not already labeled)
+
+> **⛔ CLUSTER MODIFICATION — Adding label to worker node**
+> This adds the `k8s.ovn.org/egress-assignable` label to the specified worker node.
+> **What changes:** The node becomes eligible for EgressIP assignment. OVN-Kubernetes will start sending health probes (TCP port 9) to this node. No traffic is affected until an EgressIP CR is also created.
+> **Reversible:** Yes — `oc label node <NODE_NAME> k8s.ovn.org/egress-assignable-`
+> **Action:** Tell the user exactly which node(s) will be labeled and get approval.
 
 \```bash
 oc label node <NODE_NAME> k8s.ovn.org/egress-assignable=""
 \```
 
 ### Label target namespace (if not already labeled)
+
+> **⛔ CLUSTER MODIFICATION — Adding label to namespace**
+> This adds a label to the target namespace so the EgressIP namespaceSelector can match it.
+> **What changes:** A metadata label is added. No traffic impact until an EgressIP CR is also created.
+> **Reversible:** Yes — `oc label namespace <NAMESPACE> <LABEL_KEY>-`
+> **Action:** Tell the user exactly which namespace and label, and get approval.
 
 \```bash
 oc label namespace <NAMESPACE> <LABEL_KEY>=<LABEL_VALUE>
@@ -1028,7 +1081,21 @@ spec:
   #     <POD_LABEL_KEY>: "<POD_LABEL_VALUE>"
 \```
 
-Apply with:
+> **⛔ CLUSTER MODIFICATION — Creating EgressIP Custom Resource**
+> This creates the EgressIP object which **immediately changes cluster networking behavior**.
+> **What changes:**
+> - OVN-Kubernetes assigns the EgressIP to an egress-assignable node
+> - On AWS: the IP is added as a secondary private IP to the node's ENI
+> - All pods in the matching namespace will have their external traffic SNATed to the EgressIP instead of the node IP
+> - **This affects production traffic immediately upon creation**
+> **Reversible:** Yes — `oc delete egressip <EGRESSIP_NAME>` (traffic reverts to node IP SNAT)
+> **Action:** Tell the user exactly:
+> 1. Which IP address will be assigned as the EgressIP
+> 2. Which node will host it
+> 3. Which namespace(s) and pod(s) will be affected
+> 4. That all external traffic from those pods will change source IP immediately
+>
+> **Get explicit approval before applying.**
 
 \```bash
 oc apply -f egressip.yaml
@@ -1038,7 +1105,7 @@ oc apply -f egressip.yaml
 
 ## Next Steps
 
-- If all checks PASS: proceed to Runbook 02 (EgressIP enablement)
+- If all checks PASS: proceed to enable EgressIP using the commands above (with user approval at each step)
 - If any checks FAIL: address blockers above and re-run this runbook
 - If only WARNINGs: proceed with caution, document accepted risks
 ```
