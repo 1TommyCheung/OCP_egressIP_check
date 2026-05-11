@@ -882,6 +882,101 @@ ovn_internals:
 
 ---
 
+## Step 6f: Stale SNAT / Conntrack Validation
+
+If Steps 6a–6e show OVN entries exist but traffic still fails, check for stale database state and conntrack issues. Read `knowledge-base/troubleshooting/egressip-known-bugs.md` for the full list of bugs that cause these conditions.
+
+### Check for stale SNAT on non-assigned nodes
+
+The EgressIP SNAT should ONLY exist on the assigned egress node's Gateway Router. If it appears on other nodes, this is a stale entry (OCPBUGS-64855, OCPBUGS-49368).
+
+```bash
+# Check ALL egress-assignable nodes for SNAT entries with the EgressIP
+for node in $(oc get nodes -l k8s.ovn.org/egress-assignable -o jsonpath='{.items[*].metadata.name}'); do
+  OVN_POD=$(oc get pods -n openshift-ovn-kubernetes -l app=ovnkube-node -o wide --no-headers | grep "$node" | awk '{print $1}')
+  RESULT=$(oc exec -n openshift-ovn-kubernetes $OVN_POD -c ovnkube-controller -- \
+    ovn-nbctl --no-leader-only lr-nat-list GR_$node 2>&1 | grep "<EGRESS_IP>")
+  if [ -n "$RESULT" ]; then
+    echo "SNAT for <EGRESS_IP> found on GR_$node: $RESULT"
+  fi
+done
+```
+
+- **Pass:** SNAT only on the assigned node's GR.
+- **FAIL → ROOT CAUSE:** SNAT on multiple GRs = stale duplicate assignment. This is a known bug pattern (OCPBUGS-49368 in versions < 4.20.14).
+
+### Check for stale SNAT referencing old/dead pods
+
+```bash
+# Get all SNAT logical_ips on the assigned GR
+oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovnkube-controller -- \
+  ovn-nbctl --no-leader-only lr-nat-list GR_<ASSIGNED_NODE> 2>&1 | \
+  grep "<EGRESS_IP>" | awk '{print $NF}'
+```
+
+Cross-reference each `logical_ip` against running pods:
+```bash
+oc get pods -A -o wide --no-headers | grep "<LOGICAL_IP>"
+```
+
+If a SNAT logical_ip doesn't match any running pod, it's stale.
+
+### Inspect conntrack entries
+
+```bash
+# Conntrack entries in zone 64000 (EgressIP SNAT zone) on the assigned node
+oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovn-controller -- \
+  conntrack -L --zone 64000 -p tcp 2>&1 | grep "<EGRESS_IP>"
+```
+
+**Healthy conntrack entry:**
+```
+tcp 6 92 TIME_WAIT src=10.0.12.200 dst=10.0.97.8 sport=46580 dport=8080 src=10.0.97.8 dst=10.0.12.200 sport=8080 dport=46580 [ASSURED] mark=1 zone=64000
+```
+
+**Stale indicators:**
+- Entries with `src=<OLD_EGRESS_IP>` after EgressIP address was changed
+- Entries with `src=<NODE_IP>` when they should show `src=<EGRESS_IP>` (SNAT not applied)
+- Abnormally high count (> 10000 entries) suggesting accumulation without cleanup
+
+### Remediation for stale SNAT/conntrack
+
+**Step 1: Flush conntrack (brief connection disruption)**
+```bash
+oc exec -n openshift-ovn-kubernetes <OVNKUBE_POD> -c ovn-controller -- \
+  conntrack -F --zone 64000
+```
+
+**Step 2: Force OVN reconciliation**
+```bash
+oc delete pod <OVNKUBE_NODE_POD> -n openshift-ovn-kubernetes
+```
+Wait 60 seconds. The DaemonSet recreates the pod, triggering full re-sync of SNAT entries, router policies, and GARP.
+
+**Step 3 (nuclear — if pod restart doesn't help): Restart all OVN pods**
+```bash
+oc delete pods -n openshift-ovn-kubernetes -l app=ovnkube-node
+oc delete pods -n openshift-ovn-kubernetes -l app=ovnkube-control-plane
+```
+> **WARNING:** This causes brief cluster-wide networking disruption. Only use as a last resort. Present to user and get explicit confirmation.
+
+### Version-specific guidance
+
+Cross-reference the OCP version (from Step 1) against the bug matrix:
+
+| If version is... | And symptom is... | Likely bug |
+|------|------|------|
+| < 4.20.8 | Broke after node reboot | OCPBUGS-62273 (stale GARP) |
+| < 4.20.8 | Failover never completes | OCPBUGS-65618 (GARP sends 0.0.0.0) |
+| < 4.20.8 | Wrong node after failover | OCPBUGS-64855 (stale SNAT/LRP) |
+| < 4.20.14 | Same EIP on two nodes | OCPBUGS-61864 or OCPBUGS-49368 |
+| < 4.20.11 | DNS fails after DNS pod restart | OCPBUGS-66049 (stale conntrack) |
+| Any | Stale SNAT found | Restart ovnkube-node pod, recommend upgrade |
+
+Save to `collected-data/stale-snat-check.yaml` with the sensitivity header.
+
+---
+
 ## Step 7: EgressFirewall Conflict Check
 
 ### Purpose

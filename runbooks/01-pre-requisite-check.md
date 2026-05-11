@@ -202,6 +202,69 @@ cluster_info:
 
 ---
 
+## Step 1b: Version-Specific Bug Assessment
+
+### Purpose
+
+Cross-reference the detected OCP version against known EgressIP bugs. Flag any unpatched bugs that could cause EgressIP failures. Read `knowledge-base/troubleshooting/egressip-known-bugs.md` for the full bug matrix.
+
+### Version Check
+
+Compare the OCP version from Step 1 against these critical fix milestones:
+
+| Version Range | Known Unpatched EgressIP Bugs | Risk Level |
+|---------------|-------------------------------|------------|
+| **4.20.0–4.20.7** | OCPBUGS-62273 (stale GARP after reboot), OCPBUGS-65618 (failover GARP sends 0.0.0.0), OCPBUGS-64855 (stale SNAT during failover), OCPBUGS-61864 (duplicate EIP), OCPBUGS-65688 (CPIC failure on AWS), OCPBUGS-66049 (stale conntrack) | **HIGH — upgrade strongly recommended before enabling EgressIP** |
+| **4.20.8–4.20.10** | OCPBUGS-65688 (CPIC failure on AWS), OCPBUGS-66049 (stale conntrack), OCPBUGS-61864 (duplicate EIP) | **MEDIUM — EgressIP may work but failover edge cases remain** |
+| **4.20.11–4.20.14** | OCPBUGS-61864 (duplicate EIP on route changes), OCPBUGS-49368 (duplicate EIP multi-node) | **LOW — safe for most use cases, upgrade for HA** |
+| **4.20.15+** | All known EgressIP bugs fixed | **SAFE** |
+
+### Action
+
+- If version is below 4.20.8: **FLAG** — "Known EgressIP bugs affect this version. Recommend upgrading to 4.20.15+ before enabling EgressIP. See knowledge-base/troubleshooting/egressip-known-bugs.md for details."
+- If version is 4.20.8–4.20.14: **WARNING** — "Some EgressIP edge-case bugs remain. Document the risk. See bug matrix for specifics."
+- If version is 4.20.15+: **PASS** — "All known EgressIP bugs are fixed in this version."
+
+### Conntrack / Stale SNAT Awareness
+
+If the cluster has been running EgressIP before (check Step 3 for existing EgressIP objects), also inspect for stale OVN database entries that may persist from before an upgrade:
+
+```bash
+# Check all GRs for SNAT entries referencing the EgressIP
+for node in $(oc get nodes -l k8s.ovn.org/egress-assignable -o jsonpath='{.items[*].metadata.name}'); do
+  echo "=== GR_$node ==="
+  OVN_POD=$(oc get pods -n openshift-ovn-kubernetes -l app=ovnkube-node -o wide --no-headers | grep "$node" | awk '{print $1}')
+  oc exec -n openshift-ovn-kubernetes $OVN_POD -c ovnkube-controller -- \
+    ovn-nbctl --no-leader-only lr-nat-list GR_$node 2>&1 | grep -v "TYPE"
+done
+```
+
+Look for:
+- Same EgressIP appearing in SNAT entries on **multiple** GRs (stale duplicate — OCPBUGS-49368)
+- SNAT `external_ip` showing a **node IP** instead of the EgressIP (stale fallback — OCPBUGS-15140)
+- SNAT `logical_ip` referencing a pod IP that no longer exists (stale entry — OCPBUGS-7317)
+
+If any stale entries are found, remediate by restarting the ovnkube-node pod on the affected node:
+
+```bash
+oc delete pod <OVNKUBE_NODE_POD> -n openshift-ovn-kubernetes
+```
+
+### Save output
+
+Add version assessment to `collected-data/cluster-info.yaml`:
+
+```yaml
+  version_bug_assessment:
+    ocp_version: "<version>"
+    risk_level: "<HIGH|MEDIUM|LOW|SAFE>"
+    unpatched_bugs: ["OCPBUGS-XXXXX", ...]
+    recommendation: "<upgrade to X.Y.Z | safe to proceed>"
+    stale_snat_check: "<clean | stale entries found on GR_xxx>"
+```
+
+---
+
 ## Step 2: Node Inventory
 
 ### Purpose
