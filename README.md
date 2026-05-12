@@ -4,13 +4,53 @@
 
 Claude-driven diagnostic runbooks for troubleshooting OpenShift Container Platform 4.20 EgressIP issues with OVN-Kubernetes.
 
-## Quick Start
+## How to Use
 
-1. Open a Claude Code session in this directory
-2. Tell Claude which scenario applies:
-   - **"I need to set up EgressIP"** → Claude follows Runbook 1
-   - **"EgressIP is broken, traffic stopped"** → Claude follows Runbook 2
-3. Claude will ask for the cluster API URL, log in, and drive the diagnostics interactively
+### Step 1: Open a Claude Code session in this directory
+
+```bash
+cd /path/to/OCP_4.20_egressIP_check
+claude
+```
+
+### Step 2: Provide your environment background
+
+Before Claude runs any commands, it needs to understand your environment. Start by telling Claude:
+
+**Required information:**
+- **Platform:** AWS, bare metal, or vSphere?
+- **OCP version:** Which version are you running? (e.g., 4.20.5, 4.20.21)
+- **What you're trying to do:** Set up EgressIP for the first time, or troubleshoot a broken EgressIP?
+- **Cluster API URL:** The API endpoint for `oc login`
+- **Credentials:** Username/password or token (Claude uses these interactively and never saves them)
+
+**Helpful context (if available):**
+- Which namespace(s) need EgressIP?
+- What EgressIP address are you planning to use (or already using)?
+- What external service are you trying to reach?
+- What symptom are you seeing? (e.g., "traffic stops", "wrong source IP", "intermittent drops")
+- Has EgressIP ever worked on this cluster, or is this the first attempt?
+- Were there any recent changes? (node reboot, upgrade, config change)
+
+**Example prompts:**
+
+> *Setting up EgressIP:*
+> "I need to set up EgressIP on our OCP 4.20.5 cluster on AWS. The API URL is https://api.mycluster.example.com:6443. We want namespace `production` to use EgressIP 10.0.1.100 for external traffic to our partner API."
+
+> *Troubleshooting:*
+> "Our EgressIP stopped working after a node reboot. We're on OCP 4.20.5 on bare metal. The EgressIP is 192.168.1.50 assigned to worker-3. Pods in the `app` namespace can't reach external services but internal traffic is fine. API URL is https://api.ocp.internal:6443."
+
+### Step 3: Claude drives the runbook
+
+Based on your input, Claude will:
+1. **Present a disclaimer** — you must acknowledge before proceeding
+2. **Select the right runbook:**
+   - Setting up → Runbook 1 (pre-requisite check + guided setup)
+   - Troubleshooting → Runbook 2 (diagnostic + remediation)
+3. **Log into the cluster** and discover the actual network topology
+4. **Walk through each step**, explaining what it's checking and what the results mean
+5. **Ask for approval** before any action that modifies the cluster (marked with ⛔)
+6. **Save all findings** to `collected-data/` for audit trail
 
 ## Folder Structure
 

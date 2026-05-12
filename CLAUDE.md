@@ -14,16 +14,36 @@ Two Claude-driven diagnostic runbooks for OpenShift Container Platform 4.20 Egre
 
 ## How to Use
 
+### Flow: Always gather environment background FIRST
+
+**Before selecting or running any runbook, you MUST gather the following from the user:**
+
+1. **Platform:** Ask — "Is your cluster on AWS, bare metal, or vSphere?"
+2. **OCP version:** Ask — "What OCP version are you running?" (e.g., 4.20.5)
+3. **Intent:** Ask — "Are you setting up EgressIP for the first time, or troubleshooting a broken EgressIP?"
+4. **Cluster access:** Ask — "What is the cluster API URL? And do you have credentials for `oc login`?"
+5. **Context (if troubleshooting):** Ask — "What symptom are you seeing? Has EgressIP ever worked? Any recent changes (reboot, upgrade)?"
+
+**Do not proceed until you have at minimum: platform, OCP version, intent, and cluster access details.**
+
+Once you have the background, follow this sequence:
+1. Present the disclaimer and get acknowledgement
+2. Select the correct runbook based on intent
+3. Read the runbook and knowledge base
+4. Log into the cluster and begin
+
 ### Before EgressIP is enabled (pre-requisite validation)
-1. Present the disclaimer above and get acknowledgement
-2. Read `runbooks/01-pre-requisite-check.md` from start to finish before running any commands
-2. Read relevant knowledge base files in `knowledge-base/` for context on expected behavior
-3. Follow the runbook step-by-step, saving all outputs to `collected-data/`
+1. Gather environment background (above)
+2. Present the disclaimer and get acknowledgement
+3. Read `runbooks/01-pre-requisite-check.md` from start to finish before running any commands
+4. Read relevant knowledge base files in `knowledge-base/` for context on expected behavior
+5. Follow the runbook step-by-step, saving all outputs to `collected-data/`
 
 ### When EgressIP is broken (diagnostic troubleshooting)
-1. Present the disclaimer above and get acknowledgement
-2. Read `runbooks/02-diagnostic.md` from start to finish before running any commands
-2. Read relevant knowledge base files in `knowledge-base/` for context on failure modes
+1. Gather environment background (above)
+2. Present the disclaimer and get acknowledgement
+3. Read `runbooks/02-diagnostic.md` from start to finish before running any commands
+4. Read relevant knowledge base files in `knowledge-base/` for context on failure modes
 3. Follow the runbook step-by-step, starting with the Quick Triage fast path
 4. Cross-reference findings against `knowledge-base/troubleshooting/` articles
 
