@@ -2,6 +2,16 @@
 collected-data/*
 !collected-data/.gitkeep
 
+# Internal docs (design specs, plans, test reports with real cluster data)
+docs/
+
+# Generated diagrams (contain real cluster IPs)
+diagrams/*
+!diagrams/.gitkeep
+
 # OS files
 .DS_Store
 .superpowers/
+
+# SSH keys
+*.pem
