@@ -90,7 +90,13 @@ This ensures multiple diagnostic sessions (different dates or different clusters
 ### Data Handling
 - Write checkpoint state to `collected-data/<DATE>-<CLUSTER>-checkpoint.yaml` after completing each runbook step
 - Save all command outputs to `collected-data/` as YAML (structured data) or TXT (raw logs), all prefixed with date and cluster ID
-- **Generate all diagrams and reports as self-contained HTML files** following the dark-theme design language in `diagrams/current-state.html` (dark background, monospace data, color-coded badges/flows/nodes). HTML is the primary output format — Markdown may be generated as a secondary format. The HTML files should be viewable by opening directly in any browser with no dependencies.
+- **Generate all diagrams and reports as self-contained HTML files.** Use the templates in `templates/` as the starting point:
+  - `templates/pre-requisite-report-template.html` — Runbook 1 report
+  - `templates/diagnosis-summary-template.html` — Runbook 2 report
+  - `templates/report-styles.css` — shared CSS reference
+  - Replace `{{PLACEHOLDER}}` values with actual collected data
+  - All styles must be inlined in the HTML (self-contained, no external CSS)
+  - HTML is the primary output format — Markdown may be generated as secondary
 
 ## Knowledge Base
 

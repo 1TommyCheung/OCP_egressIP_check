@@ -1,0 +1,74 @@
+/* Shared styles for all HTML reports and diagrams */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e0e0e0; padding: 40px; }
+h1 { font-size: 22px; font-weight: 600; color: #fff; margin-bottom: 6px; }
+h2 { font-size: 18px; font-weight: 600; color: #fff; margin-top: 28px; margin-bottom: 12px; }
+h3 { font-size: 15px; font-weight: 600; color: #fff; margin-top: 20px; margin-bottom: 8px; }
+.subtitle { font-size: 13px; color: #888; margin-bottom: 32px; }
+.sensitivity-banner { background: #4a1a1a; border: 1px solid #c62828; border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; font-size: 12px; color: #ef9a9a; text-transform: uppercase; letter-spacing: 0.5px; }
+
+/* Tables */
+table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 20px; }
+th { text-align: left; padding: 8px 12px; background: #1a1d24; color: #94a3b8; font-weight: 600; border-bottom: 2px solid #3a3f4b; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+td { padding: 8px 12px; border-bottom: 1px solid #2a2d35; font-family: 'SF Mono', 'Fira Code', monospace; color: #ccc; font-size: 12px; }
+tr:hover { background: #1a1d24; }
+
+/* Status badges */
+.badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+.badge-pass { background: #0a3d1a; color: #4caf50; }
+.badge-fail { background: #3d0a0a; color: #ef5350; }
+.badge-warn { background: #3d2e0a; color: #f0c040; }
+.badge-info { background: #0a1a3d; color: #42a5f5; }
+.badge-skip { background: #222730; color: #888; }
+
+/* Node cards */
+.node-box { border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.node-cp { background: #2a1f0d; border: 1.5px solid #b8860b; }
+.node-worker { background: #0d2a1a; border: 1.5px solid #2e7d32; }
+.node-egress { background: #0d1a2a; border: 1.5px solid #1565c0; }
+.node-name { font-size: 13px; font-weight: 700; color: #fff; font-family: 'SF Mono', 'Fira Code', monospace; }
+.node-detail { font-size: 11px; color: #aaa; margin: 3px 0; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+/* Flow diagrams */
+.flow-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.flow-box { padding: 8px 14px; border-radius: 8px; font-size: 12px; font-family: 'SF Mono', 'Fira Code', monospace; white-space: nowrap; }
+.flow-pod { background: #1a237e; border: 1px solid #3949ab; color: #9fa8da; }
+.flow-ovn { background: #222730; border: 1px solid #3a3f4b; color: #b0bec5; }
+.flow-snat { background: #1b2a1b; border: 1px solid #388e3c; color: #81c784; }
+.flow-reroute { background: #4a148c; border: 1px solid #7b1fa2; color: #ce93d8; }
+.flow-nat { background: #2a1f0d; border: 1px solid #b8860b; color: #f0c040; }
+.flow-internet { background: #4a1a1a; border: 1px solid #c62828; color: #ef9a9a; }
+.flow-exempt { background: #0d2a2a; border: 1px solid #00695c; color: #80cbc4; }
+.flow-arrow { color: #555; font-size: 18px; }
+
+/* Code blocks */
+.code-block { background: #1a1d24; border: 1px solid #3a3f4b; border-radius: 8px; padding: 12px 16px; font-family: 'SF Mono', 'Fira Code', monospace; font-size: 12px; color: #e0e0e0; overflow-x: auto; margin: 8px 0 16px 0; white-space: pre-wrap; }
+
+/* Info/warning boxes */
+.info-box { background: #1a1d24; border: 1px solid #3a3f4b; border-radius: 8px; padding: 16px; margin: 16px 0; }
+.info-box p { font-size: 13px; color: #94a3b8; line-height: 1.6; }
+.warn-box { background: #2a1f0d; border: 1px solid #b8860b; border-radius: 8px; padding: 16px; margin: 16px 0; }
+.error-box { background: #3d0a0a; border: 1px solid #c62828; border-radius: 8px; padding: 16px; margin: 16px 0; }
+
+/* Sections */
+.section { margin-bottom: 24px; }
+.section-divider { margin: 32px 0; border-top: 1px solid #2a2d35; }
+
+/* EgressIP cards */
+.egressip-card { background: #1b2a1b; border: 2px solid #2e7d32; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+.egressip-label { font-size: 10px; color: #66bb6a; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600; }
+.egressip-ip { font-size: 14px; font-weight: 700; color: #a5d6a7; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+/* OVN components */
+.ovn-component { background: #222730; border: 1px solid #3a3f4b; border-radius: 6px; padding: 6px 10px; font-size: 11px; color: #b0bec5; text-align: center; font-family: 'SF Mono', 'Fira Code', monospace; margin: 4px 0; }
+
+/* Confidence indicators */
+.confidence-high { color: #4caf50; font-weight: 600; }
+.confidence-medium { color: #f0c040; font-weight: 600; }
+.confidence-low { color: #ef5350; font-weight: 600; }
+
+/* Layout */
+.two-col { display: flex; gap: 16px; }
+.two-col > * { flex: 1; }
+.cluster-box { border: 2px solid #3a3f4b; border-radius: 12px; padding: 24px; background: #181b22; }
+.nodes-row { display: flex; gap: 16px; flex-wrap: wrap; }
