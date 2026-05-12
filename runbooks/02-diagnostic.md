@@ -1172,9 +1172,29 @@ Verify there is a route to `0.0.0.0/0` via an Internet Gateway or NAT Gateway.
 
 ### Bare Metal Path
 
-On bare metal, EgressIP works by configuring the IP directly on the node's network interface and sending a Gratuitous ARP (GARP) to announce the new IP on the L2 segment. The upstream network must learn the new MAC-to-IP mapping.
+On bare metal, EgressIP uses a fundamentally different mechanism than AWS. There is no CPIC or cloud controller. The IP is assigned directly to the node's interface via `netlink.AddrAdd`, and L2 reachability depends on GARP announcements. See `knowledge-base/troubleshooting/egressip-known-bugs.md` for the full Bare Metal State Chain.
 
-**8c. ARP table check**
+**State chain:** `EgressIP CR → OVN desired state → linkmanager AddAddress → GARP/NDP → upstream ARP → OVN SNAT → OVS flows → conntrack`
+
+**8c. Verify IP is assigned to the host interface**
+
+This is the bare metal equivalent of checking the AWS ENI secondary IP. The `linkmanager` component uses `netlink.AddrAdd()` to add the EgressIP to the node's interface.
+
+```bash
+oc debug node/<ASSIGNED_NODE> -- chroot /host ip addr show | grep <EGRESS_IP>
+```
+
+| Condition | Result |
+|-----------|--------|
+| EgressIP appears on an interface | **PASS** — IP assigned to host |
+| EgressIP not found on any interface | **FAIL** — linkmanager failed to add the IP. Check ovnkube-controller logs. |
+
+Also check which interface it's on and verify it matches expectations:
+```bash
+oc debug node/<ASSIGNED_NODE> -- chroot /host ip -d addr show | grep -B5 <EGRESS_IP>
+```
+
+**8d. ARP table check**
 
 ```bash
 oc debug node/<ASSIGNED_NODE> -- chroot /host ip neigh show | grep <EGRESS_IP>
@@ -1221,7 +1241,58 @@ oc delete pod <OVNKUBE_POD> -n openshift-ovn-kubernetes
 
 > **WARNING:** This is a write operation. Present to user and ask for explicit confirmation.
 
-**8e. If oc debug is unavailable**
+**8f. IP conflict detection (bare metal only)**
+
+Check if the EgressIP is already in use by another device on the L2 segment:
+
+```bash
+oc debug node/<ASSIGNED_NODE> -- chroot /host arping -D -c 3 -I <PRIMARY_INTERFACE> <EGRESS_IP>
+```
+
+| Condition | Result |
+|-----------|--------|
+| Exit code 0, no responses | **PASS** — IP is not duplicated |
+| Exit code 1, responses received | **FAIL** — Another device uses this IP. Intermittent connectivity expected. |
+
+**8g. L2 reachability check (bare metal only)**
+
+GARP is L2-only — it cannot cross router boundaries. Verify the EgressIP is on the same L2 segment:
+
+```bash
+# Check if the EgressIP is routable through the primary interface
+oc debug node/<ASSIGNED_NODE> -- chroot /host ip route get <EGRESS_IP>
+```
+
+If the route goes through a different interface or gateway, the GARP won't reach the upstream switch.
+
+**8h. Multi-NIC checks (if EgressIP is on a secondary interface)**
+
+```bash
+# Check iptables SNAT chain (replaces OVN NAT on secondary NIC)
+oc debug node/<ASSIGNED_NODE> -- chroot /host iptables-save -t nat | grep "EGRESS-IP-Multi-NIC"
+
+# Check mangle table for CONNMARK (mark 0x3f0 / 1008)
+oc debug node/<ASSIGNED_NODE> -- chroot /host iptables-save -t mangle | grep -i "connmark\|0x3f0"
+
+# Check IP rules (EgressIP uses priority 6000)
+oc debug node/<ASSIGNED_NODE> -- chroot /host ip rule show | grep -E "6000|5999"
+
+# Check EgressIP routing table (numbered from interface name, e.g., 1111)
+oc debug node/<ASSIGNED_NODE> -- chroot /host ip route show table 1111 2>/dev/null
+```
+
+**8i. MetalLB BGP alternative check (OCP 4.20+)**
+
+If MetalLB is configured with BGP, EgressIPs can be announced via BGP instead of GARP, avoiding all GARP-related bugs:
+
+```bash
+oc get bgppeer -n metallb-system 2>/dev/null
+oc get ipaddresspool -n metallb-system 2>/dev/null
+```
+
+If BGP peers exist, GARP issues are not applicable — BGP handles route advertisement.
+
+**8j. If oc debug is unavailable**
 
 Provide manual hand-off commands for the customer to run directly on the node:
 
@@ -1229,7 +1300,10 @@ Provide manual hand-off commands for the customer to run directly on the node:
 # Run on the node directly (SSH or console):
 ip neigh show | grep <EGRESS_IP>
 ip addr show | grep <EGRESS_IP>
+arping -D -c 3 -I <PRIMARY_INTERFACE> <EGRESS_IP>  # Check for IP conflicts
 arping -c 1 -A -I <PRIMARY_INTERFACE> <EGRESS_IP>   # Manually send GARP
+ip route get <EGRESS_IP>                              # Check L2 reachability
+ip rule show                                          # Check multi-NIC rules
 uptime
 ```
 
@@ -1525,6 +1599,12 @@ START
 | **reachabilityTotalTimeoutSeconds=0** | Set to 1: `oc patch network.operator.openshift.io cluster --type merge -p '{"spec":{"defaultNetwork":{"ovnKubernetesConfig":{"egressIPConfig":{"reachabilityTotalTimeoutSeconds":1}}}}}'` | Low — enables health probes, may trigger OVN controller restart | [Red Hat KB: Reachability probes](https://docs.openshift.com/container-platform/4.20/networking/ovn_kubernetes_network_provider/configuring-egress-ips-ovn.html) |
 | **UDN router name mismatch** | Use correct GR name: `GR_<NETWORK_NAME>_<NODE_NAME>` instead of `GR_<NODE_NAME>`. Re-inspect NAT entries on the correct router. If NAT is missing, restart ovnkube-node pod. | Medium — diagnostic correction, then possibly pod restart | [Red Hat KB: UDN EgressIP](https://docs.openshift.com/container-platform/4.20/networking/ovn_kubernetes_network_provider/configuring-egress-ips-ovn.html) |
 | **Selector mismatch** | Fix namespace labels: `oc label namespace <NS> <KEY>=<VALUE>` or fix the EgressIP CR selector | Low — label change only | [Red Hat KB: Configuring EgressIP](https://docs.openshift.com/container-platform/4.20/networking/ovn_kubernetes_network_provider/configuring-egress-ips-ovn.html) |
+| **IP not on host interface (bare metal)** | Check linkmanager: `ip addr show \| grep <EIP>`. If missing, restart ovnkube-node: `oc delete pod <POD> -n openshift-ovn-kubernetes` | Medium — pod restart | Bare Metal State Chain Layer 3 |
+| **IP conflict on L2 segment (bare metal)** | Find conflicting device: `arping -D -c 3 -I <IF> <EIP>`. Choose a different EgressIP or remove the conflicting device. | Low — IP change only | Field-observed |
+| **GARP not crossing L2 boundary (bare metal)** | EgressIP must be on same L2 segment as node primary IP. Verify: `ip route get <EIP>`. If routed, change EgressIP to same subnet. | Medium — may require IP change | Upstream design doc |
+| **Multi-NIC routing conflict (bare metal)** | Check `ip rule show` for priority 6000 conflicts. Check `iptables -t nat \| grep EGRESS-IP-Multi-NIC`. Restart ovnkube-node if rules missing. | Medium | Upstream design doc |
+| **ARP cache timeout (bare metal)** | Upstream switch lost ARP entry. Manual GARP: `arping -c 3 -A -I <IF> <EIP>`. Or restart ovnkube-node for persistent fix. | Low | Field-observed |
+| **Selector overlap (multiple EgressIPs)** | Check `oc get egressip -o json` for overlapping selectors. Ensure namespaceSelector + podSelector are mutually exclusive. | Low — CR change | Official docs |
 
 > **IMPORTANT:** All remediation commands that modify cluster state (pod deletes, label changes, CR modifications) must be presented to the user and require explicit confirmation before execution. This runbook is read-only by default.
 

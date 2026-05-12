@@ -118,6 +118,98 @@ Confidence: high (validated on OCP 4.20.21 AWS)
 
 ---
 
+## Bare Metal EgressIP State Chain
+
+Bare metal EgressIP uses a fundamentally different mechanism than AWS. There is **no CPIC and no cloud controller**. IP assignment is handled locally by the `linkmanager` package within `ovnkube-node`, and L2 reachability depends on GARP/NDP announcements.
+
+```
+EgressIP CR (Kubernetes API)
+  → OVN desired state (ovnkube-controller writes NB DB)
+    → linkmanager AddAddress (netlink.AddrAdd — adds IP to host interface)
+      → GARP/NDP announcement (ovn-controller pinctrl via br-ex)
+        → upstream switch ARP cache updated
+          → OVN SNAT (gateway router NAT entry)
+            → OVS flow rules on br-ex/breth0 (dataplane)
+              → conntrack state (zone 64000)
+                → [Multi-NIC only] iptables SNAT + IP rules + routing table
+```
+
+### Layer-by-layer validation
+
+```bash
+# Layer 1: EgressIP CR
+oc get egressip <NAME> -o json | jq '.status.items'
+
+# Layer 2: OVN desired state (NB DB)
+oc exec -n openshift-ovn-kubernetes <POD> -c ovnkube-controller -- \
+  ovn-nbctl --no-leader-only lr-nat-list GR_<NODE>
+
+# Layer 3: IP assigned to host interface (replaces CPIC)
+oc debug node/<NODE> -- chroot /host ip addr show | grep <EGRESS_IP>
+
+# Layer 4: GARP/NDP (bare-metal-only — no equivalent on AWS)
+oc debug node/<NODE> -- chroot /host ip neigh show | grep <EGRESS_IP>
+# Manual GARP remediation:
+# arping -c 3 -A -I <INTERFACE> <EGRESS_IP>
+
+# Layer 5: OVN SNAT (same check as AWS)
+oc exec -n openshift-ovn-kubernetes <POD> -c ovnkube-controller -- \
+  ovn-nbctl --no-leader-only lr-nat-list GR_<NODE> | grep <EGRESS_IP>
+
+# Layer 6: OVS flows
+oc exec -n openshift-ovn-kubernetes <POD> -c ovn-controller -- \
+  ovs-ofctl dump-flows br-ex | grep -E "priority=(103|104|105)"
+# Note: bridge may be breth0 on some bare metal — check with ovs-vsctl list-br
+
+# Layer 7: Conntrack
+oc exec -n openshift-ovn-kubernetes <POD> -c ovn-controller -- \
+  conntrack -L --zone 64000 | grep <EGRESS_IP>
+```
+
+### Multi-NIC additional checks (Layer 7b)
+
+When EgressIP is on a secondary (non-OVN) interface, iptables replaces OVN NAT:
+
+```bash
+# iptables SNAT chain
+oc debug node/<NODE> -- chroot /host iptables-save -t nat | grep "EGRESS-IP-Multi-NIC"
+
+# Mangle table CONNMARK (mark 0x3f0 = 1008)
+oc debug node/<NODE> -- chroot /host iptables-save -t mangle | grep -i "connmark\|0x3f0"
+
+# IP rules (priority 6000 for EgressIP routing)
+oc debug node/<NODE> -- chroot /host ip rule show | grep "6000\|5999"
+
+# EgressIP-specific routing table
+oc debug node/<NODE> -- chroot /host ip route show table 1111
+```
+
+### Bare-metal-specific failure modes
+
+| Failure Mode | Symptom | Detection | Root Cause |
+|-------------|---------|-----------|------------|
+| **Stale GARP** (OCPBUGS-62273/65618) | EgressIP assigned + NAT correct + no external traffic | `ip neigh show` missing ARP entry; check node uptime | ovn-controller sends stale GARP before SBDB sync |
+| **ARP cache timeout** | Works initially, stops after hours | `ip neigh show` on upstream router — entry expired | Switch ARP aging; GARP not re-sent frequently enough |
+| **GARP doesn't cross L2 boundary** | Works for some destinations, not others | EgressIP in different subnet than node primary IP | GARP is L2-only, doesn't cross routers |
+| **IP conflict** | Intermittent connectivity, traffic flaps | `arping -D -c 3 -I <IF> <EIP>` — exit code 1 = duplicate | Another device uses the same IP on the L2 segment |
+| **Multi-NIC routing conflict** | Wrong interface used for egress | `ip rule show` + `ip route show table 1111` | Conflicting IP rules or missing routing table |
+| **Interface not up** | EgressIP assigned but IP not on node | `ip link show <IF>` — state not UP | Interface down or removed |
+| **Stale NAT in NBDB** (BZ#2062842) | Return traffic goes to wrong node | `ovn-nbctl find nat external_ids:name=<EIP>` — duplicates | Orphaned NAT entries after migration |
+
+### MetalLB BGP alternative (OCP 4.20+)
+
+Starting in OCP 4.20, MetalLB can announce EgressIPs via BGP instead of GARP, avoiding all GARP-related failure modes:
+
+```bash
+# Check if MetalLB BGP is configured
+oc get bgppeer -n metallb-system 2>/dev/null
+oc get ipaddresspool -n metallb-system 2>/dev/null
+```
+
+Confidence: high (upstream design doc, KB-confirmed, field-observed)
+
+---
+
 ## Selector Overlap Risk
 
 Pods or namespaces matching multiple EgressIP objects may produce non-deterministic EgressIP assignment behavior.
