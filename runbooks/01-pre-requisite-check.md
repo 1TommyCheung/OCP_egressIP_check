@@ -1,5 +1,20 @@
 # Runbook 01: EgressIP Pre-Requisite Check
 
+> ## DISCLAIMER
+>
+> THIS RUNBOOK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS, CONTRIBUTORS, OR RED HAT, INC. BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THIS RUNBOOK OR THE USE OR OTHER DEALINGS IN THIS RUNBOOK.
+>
+> This document is an **unofficial community reference** and is **not endorsed, supported, or maintained by Red Hat, Inc.** It is not a substitute for official Red Hat documentation, support channels, or professional services engagements. The information, commands, and recommendations contained herein are based on publicly available documentation, upstream open-source project sources, and field observations at a specific point in time. They may be inaccurate, incomplete, or outdated.
+>
+> **Use at your own risk.** Before executing any command on a production cluster, the user is solely responsible for:
+> - Understanding what each command does and its potential impact
+> - Validating commands against the official Red Hat documentation for their specific OCP version
+> - Ensuring appropriate change management approvals are in place
+> - Having a tested rollback plan
+> - Taking backups of critical configurations
+>
+> The authors and contributors expressly disclaim all liability for any damage, data loss, service disruption, or other harm resulting from the use of this runbook. By using this runbook, you acknowledge and accept these terms.
+
 **Scope:** Validate an OCP 4.20 cluster (OVN-Kubernetes) is ready for EgressIP before enabling it.
 **Target platforms:** AWS, bare metal
 **CNI:** OVN-Kubernetes only

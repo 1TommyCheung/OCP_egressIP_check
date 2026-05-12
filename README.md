@@ -1,5 +1,7 @@
 # OCP 4.20 EgressIP Diagnostic Toolkit
 
+> **DISCLAIMER:** This toolkit is provided "as is", without warranty of any kind. It is an unofficial community reference and is not endorsed, supported, or maintained by Red Hat, Inc. Use at your own risk. The authors and contributors disclaim all liability for any damage resulting from use. See the full disclaimer in each runbook. Always validate against official Red Hat documentation before executing commands on production clusters.
+
 Claude-driven diagnostic runbooks for troubleshooting OpenShift Container Platform 4.20 EgressIP issues with OVN-Kubernetes.
 
 ## Quick Start
