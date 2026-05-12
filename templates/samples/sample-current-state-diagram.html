@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Current Network Topology — OCP 4.20.21 AWS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e0e0e0; padding: 40px; }
+  h1 { font-size: 22px; font-weight: 600; color: #fff; margin-bottom: 6px; }
+  .subtitle { font-size: 13px; color: #888; margin-bottom: 32px; }
+  .diagram { position: relative; width: 100%; max-width: 1200px; margin: 0 auto; }
+  .cluster-box { border: 2px solid #3a3f4b; border-radius: 12px; padding: 24px; background: #181b22; }
+  .cluster-label { font-size: 14px; font-weight: 600; color: #94a3b8; margin-bottom: 20px; letter-spacing: 0.5px; }
+  .nodes-row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .node-box { flex: 1; min-width: 200px; border-radius: 10px; padding: 16px; position: relative; }
+  .node-cp { background: #2a1f0d; border: 1.5px solid #b8860b; }
+  .node-worker { background: #0d2a1a; border: 1.5px solid #2e7d32; }
+  .node-name { font-size: 12px; font-weight: 700; color: #fff; margin-bottom: 2px; font-family: 'SF Mono', 'Fira Code', monospace; }
+  .node-role { font-size: 10px; color: #888; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.8px; }
+  .node-role .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 600; margin-right: 4px; }
+  .badge-cp { background: #3d2e0a; color: #f0c040; }
+  .badge-worker { background: #0a3d1a; color: #4caf50; }
+  .badge-egress { background: #1a237e; color: #7986cb; }
+  .node-detail { font-size: 11px; color: #aaa; margin: 3px 0; font-family: 'SF Mono', 'Fira Code', monospace; }
+  .node-detail span { color: #ccc; }
+  .ovn-stack { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+  .ovn-component { background: #222730; border: 1px solid #3a3f4b; border-radius: 6px; padding: 6px 10px; font-size: 11px; color: #b0bec5; text-align: center; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+  .flow-section { margin-top: 32px; }
+  .flow-title { font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 16px; }
+  .flow-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .flow-box { padding: 8px 14px; border-radius: 8px; font-size: 12px; font-family: 'SF Mono', 'Fira Code', monospace; white-space: nowrap; }
+  .flow-pod { background: #1a237e; border: 1px solid #3949ab; color: #9fa8da; }
+  .flow-ovn { background: #222730; border: 1px solid #3a3f4b; color: #b0bec5; }
+  .flow-snat { background: #1b2a1b; border: 1px solid #388e3c; color: #81c784; }
+  .flow-nat { background: #2a1f0d; border: 1px solid #b8860b; color: #f0c040; }
+  .flow-internet { background: #4a1a1a; border: 1px solid #c62828; color: #ef9a9a; }
+  .flow-arrow { color: #555; font-size: 18px; }
+
+  .info-box { margin-top: 28px; background: #1a1d24; border: 1px solid #3a3f4b; border-radius: 8px; padding: 16px; }
+  .info-box p { font-size: 13px; color: #94a3b8; line-height: 1.6; }
+  .info-box strong { color: #e0e0e0; }
+</style>
+</head>
+<body>
+
+<h1>Current Network Topology — Before EgressIP</h1>
+<p class="subtitle">OCP 4.20.21 | AWS us-east-2 | OVN-Kubernetes | Default egress path (SNAT to node IP)</p>
+
+<div class="diagram">
+  <div class="cluster-box">
+    <div class="cluster-label">OCP CLUSTER</div>
+    <div class="nodes-row">
+
+      <div class="node-box node-cp">
+        <div class="node-name">worker-cp-1</div>
+        <div class="node-role">
+          <span class="badge badge-cp">CONTROL PLANE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.1.10</span></div>
+        <div class="node-detail">Pods: <span>10.128.0.0/23</span></div>
+      </div>
+
+      <div class="node-box node-cp">
+        <div class="node-name">worker-cp-2</div>
+        <div class="node-role">
+          <span class="badge badge-cp">CONTROL PLANE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.2.10</span></div>
+        <div class="node-detail">Pods: <span>10.129.0.0/23</span></div>
+      </div>
+
+      <div class="node-box node-cp">
+        <div class="node-name">worker-cp-3</div>
+        <div class="node-role">
+          <span class="badge badge-cp">CONTROL PLANE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.3.10</span></div>
+        <div class="node-detail">Pods: <span>10.130.0.0/23</span></div>
+      </div>
+
+      <div class="node-box node-worker">
+        <div class="node-name">worker-1</div>
+        <div class="node-role">
+          <span class="badge badge-worker">WORKER</span>
+          <span class="badge badge-egress">EGRESS-ASSIGNABLE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.1.20</span></div>
+        <div class="node-detail">Pods: <span>10.128.0.0/23</span></div>
+        <div class="node-detail">ENI: <span>eni-0example1... (10.0.0.0/24)</span></div>
+        <div class="node-detail">Capacity: <span>14 secondary IPs</span></div>
+        <div class="ovn-stack">
+          <div class="ovn-component">Logical Switch</div>
+          <div class="ovn-component">GR_worker-1</div>
+        </div>
+      </div>
+
+      <div class="node-box node-worker">
+        <div class="node-name">worker-2</div>
+        <div class="node-role">
+          <span class="badge badge-worker">WORKER</span>
+          <span class="badge badge-egress">EGRESS-ASSIGNABLE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.2.20</span></div>
+        <div class="node-detail">Pods: <span>10.128.2.0/23</span></div>
+        <div class="node-detail">ENI: <span>eni-0example2... (10.0.2.0/24)</span></div>
+        <div class="node-detail">Capacity: <span>14 secondary IPs</span></div>
+        <div class="ovn-stack">
+          <div class="ovn-component">Logical Switch</div>
+          <div class="ovn-component">GR_worker-2</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="flow-section">
+    <div class="flow-title">Default Egress Path (Worker 250)</div>
+    <div class="flow-row">
+      <div class="flow-box flow-pod">Pod 10.131.0.x</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">Logical Switch</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">GR_worker-1</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-snat">SNAT &rarr; 10.0.1.20 (node IP)</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-nat">NAT GW 203.0.113.1</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-internet">Internet</div>
+    </div>
+
+    <div class="flow-title">Default Egress Path (Worker 162)</div>
+    <div class="flow-row">
+      <div class="flow-box flow-pod">Pod 10.128.2.x</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">Logical Switch</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">GR_worker-2</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-snat">SNAT &rarr; 10.0.2.20 (node IP)</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-nat">NAT GW 203.0.113.2</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-internet">Internet</div>
+    </div>
+  </div>
+
+  <div class="info-box">
+    <p><strong>Without EgressIP:</strong> All pod egress traffic is SNATed to the node's primary IP. On AWS, this then goes through the subnet's NAT gateway to reach the internet. External services see the NAT gateway's public IP, not the node's private IP.</p>
+  </div>
+</div>
+
+</body>
+</html>

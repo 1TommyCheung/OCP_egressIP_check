@@ -89,13 +89,18 @@ OCP_4.20_egressIP_check/
 │   ├── upstream/                # OVN-Kubernetes design docs (GitHub)
 │   └── community/               # Hands-on blog posts with debugging commands
 │
-├── diagrams/                    # Generated Mermaid network topology diagrams
-├── collected-data/              # Cluster diagnostic outputs (gitignored, never committed)
+├── templates/
+│   ├── report-styles.css                # Shared CSS for HTML reports
+│   ├── pre-requisite-report-template.html  # Runbook 1 report template
+│   ├── diagnosis-summary-template.html     # Runbook 2 report template
+│   └── samples/                         # Example outputs (open in browser)
+│       ├── sample-pre-requisite-report.html
+│       ├── sample-diagnosis-summary.html
+│       ├── sample-current-state-diagram.html
+│       └── sample-egressip-enabled-diagram.html
 │
-└── docs/
-    ├── superpowers/specs/       # Design specifications
-    ├── superpowers/plans/       # Implementation plans
-    └── test-report-2026-05-12.md  # Validation test results
+├── diagrams/                    # Generated HTML topology diagrams (gitignored)
+└── collected-data/              # Cluster diagnostic outputs (gitignored)
 ```
 
 ## Runbooks
@@ -228,12 +233,27 @@ Tested on OCP 4.20.21. Compatible with OCP 4.12+ (OVN-Kubernetes required).
 
 The bug matrix covers versions 4.10 through 4.20.21 with specific z-stream fix mappings.
 
+## Sample Reports
+
+The `templates/samples/` directory contains example HTML outputs generated from a real test cluster (scrubbed of real IPs/identifiers). Open them in a browser to see what the runbooks produce:
+
+| Sample | Description |
+|--------|-------------|
+| [`sample-pre-requisite-report.html`](templates/samples/sample-pre-requisite-report.html) | Runbook 1 output — readiness checks, cluster topology with nodes/EgressIPs/OVN, traffic flow diagrams, connectivity verification |
+| [`sample-diagnosis-summary.html`](templates/samples/sample-diagnosis-summary.html) | Runbook 2 output — root cause (EgressFirewall deny), diagnostic timeline, three-plane state, affected flow with failure point, remediation commands |
+| [`sample-current-state-diagram.html`](templates/samples/sample-current-state-diagram.html) | Before EgressIP — cluster topology with default SNAT-to-node-IP egress path |
+| [`sample-egressip-enabled-diagram.html`](templates/samples/sample-egressip-enabled-diagram.html) | After EgressIP — multi-namespace multi-node topology with cross-node rerouting, OVN NAT tables, connectivity results |
+
+The `templates/` directory also contains:
+- `pre-requisite-report-template.html` — HTML template with `{{PLACEHOLDER}}` variables for Runbook 1
+- `diagnosis-summary-template.html` — HTML template with `{{PLACEHOLDER}}` variables for Runbook 2
+- `report-styles.css` — shared CSS reference for the design language
+
 ## Validated
 
-Both runbooks were tested against a live OCP 4.20.21 cluster on AWS with:
+Both runbooks were tested against a live OCP 4.20 cluster on AWS with:
+- 3 namespaces, 2 worker nodes, 3 EgressIPs (multi-node multi-namespace)
 - External EC2 test node for source IP verification
 - Two break/fix scenarios (label removal, EgressFirewall deny)
 - OVN internals inspection verified against actual cluster state
 - Container names, bridge names, and command syntax corrected from testing
-
-See `docs/test-report-2026-05-12.md` for full test results.

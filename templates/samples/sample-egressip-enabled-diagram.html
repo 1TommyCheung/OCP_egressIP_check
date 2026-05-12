@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Network Topology — With EgressIP Enabled</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e0e0e0; padding: 40px; }
+  h1 { font-size: 22px; font-weight: 600; color: #fff; margin-bottom: 6px; }
+  .subtitle { font-size: 13px; color: #888; margin-bottom: 32px; }
+  .diagram { position: relative; width: 100%; max-width: 1200px; margin: 0 auto; }
+
+  .cluster-box { border: 2px solid #3a3f4b; border-radius: 12px; padding: 24px; background: #181b22; }
+  .cluster-label { font-size: 14px; font-weight: 600; color: #94a3b8; margin-bottom: 20px; letter-spacing: 0.5px; }
+  .nodes-row { display: flex; gap: 16px; }
+
+  .node-box { flex: 1; border-radius: 10px; padding: 16px; }
+  .node-egress { background: #0d1a2a; border: 1.5px solid #1565c0; }
+  .node-name { font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 2px; font-family: 'SF Mono', 'Fira Code', monospace; }
+  .node-role { font-size: 10px; margin-bottom: 12px; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 600; margin-right: 4px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .badge-worker { background: #0a3d1a; color: #4caf50; }
+  .badge-egress { background: #1a237e; color: #7986cb; }
+  .node-detail { font-size: 11px; color: #aaa; margin: 3px 0; font-family: 'SF Mono', 'Fira Code', monospace; }
+  .node-detail span { color: #ccc; }
+
+  .pods-section { margin-top: 12px; }
+  .pod-card { background: #1a237e; border: 1px solid #3949ab; border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; }
+  .pod-name { font-size: 11px; font-weight: 600; color: #c5cae9; font-family: 'SF Mono', 'Fira Code', monospace; }
+  .pod-detail { font-size: 10px; color: #7986cb; margin-top: 2px; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+  .egressip-card { background: #1b2a1b; border: 2px solid #2e7d32; border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
+  .egressip-label { font-size: 10px; color: #66bb6a; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600; }
+  .egressip-ip { font-size: 14px; font-weight: 700; color: #a5d6a7; font-family: 'SF Mono', 'Fira Code', monospace; margin-top: 2px; }
+  .egressip-obj { font-size: 10px; color: #81c784; margin-top: 2px; }
+
+  .ovn-stack { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+  .ovn-component { background: #222730; border: 1px solid #3a3f4b; border-radius: 6px; padding: 6px 10px; font-size: 11px; color: #b0bec5; text-align: center; font-family: 'SF Mono', 'Fira Code', monospace; }
+
+  .section-divider { margin: 32px 0; border-top: 1px solid #2a2d35; }
+
+  .flow-section { margin-top: 32px; }
+  .flow-title { font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+  .flow-desc { font-size: 12px; color: #888; margin-bottom: 12px; }
+  .flow-row { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .flow-box { padding: 8px 12px; border-radius: 8px; font-size: 11px; font-family: 'SF Mono', 'Fira Code', monospace; white-space: nowrap; }
+  .flow-pod { background: #1a237e; border: 1px solid #3949ab; color: #9fa8da; }
+  .flow-ovn { background: #222730; border: 1px solid #3a3f4b; color: #b0bec5; }
+  .flow-reroute { background: #4a148c; border: 1px solid #7b1fa2; color: #ce93d8; }
+  .flow-snat { background: #1b2a1b; border: 1px solid #2e7d32; color: #81c784; }
+  .flow-nat { background: #2a1f0d; border: 1px solid #b8860b; color: #f0c040; }
+  .flow-internet { background: #4a1a1a; border: 1px solid #c62828; color: #ef9a9a; }
+  .flow-exempt { background: #0d2a2a; border: 1px solid #00695c; color: #80cbc4; }
+  .flow-arrow { color: #555; font-size: 16px; }
+
+  .table-section { margin-top: 32px; }
+  .table-title { font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { text-align: left; padding: 8px 12px; background: #1a1d24; color: #94a3b8; font-weight: 600; border-bottom: 2px solid #3a3f4b; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 8px 12px; border-bottom: 1px solid #2a2d35; font-family: 'SF Mono', 'Fira Code', monospace; color: #ccc; }
+  tr:hover { background: #1a1d24; }
+  .status-pass { color: #66bb6a; font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>Network Topology — With EgressIP Enabled</h1>
+<p class="subtitle">OCP 4.20.21 | AWS us-east-2 | OVN-Kubernetes | EgressIP active and verified</p>
+
+<div class="diagram">
+  <div class="cluster-box">
+    <div class="cluster-label">OCP CLUSTER &mdash; EGRESSIP ACTIVE</div>
+    <div class="nodes-row">
+
+      <div class="node-box node-egress">
+        <div class="node-name">worker-1</div>
+        <div class="node-role">
+          <span class="badge badge-worker">WORKER</span>
+          <span class="badge badge-egress">EGRESS NODE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.1.20</span></div>
+        <div class="node-detail">ENI: <span>eni-0example1... (10.0.0.0/24)</span></div>
+
+        <div class="pods-section">
+          <div class="pod-card">
+            <div class="pod-name">test-pod</div>
+            <div class="pod-detail">10.128.0.16 | ns: egressip-test</div>
+          </div>
+          <div class="pod-card">
+            <div class="pod-name">test-pod-c</div>
+            <div class="pod-detail">10.128.0.18 | ns: egressip-app-c</div>
+          </div>
+          <div class="pod-card">
+            <div class="pod-name">test-pod-b</div>
+            <div class="pod-detail">10.128.0.17 | ns: egressip-app-b</div>
+          </div>
+        </div>
+
+        <div class="egressip-card">
+          <div class="egressip-label">EgressIP</div>
+          <div class="egressip-ip">10.0.1.100</div>
+          <div class="egressip-obj">egressip-test</div>
+        </div>
+        <div class="egressip-card">
+          <div class="egressip-label">EgressIP</div>
+          <div class="egressip-ip">10.0.1.101</div>
+          <div class="egressip-obj">egressip-app-c</div>
+        </div>
+
+        <div class="ovn-stack">
+          <div class="ovn-component">Logical Switch</div>
+          <div class="ovn-component">GR_worker-1</div>
+        </div>
+      </div>
+
+      <div class="node-box node-egress">
+        <div class="node-name">worker-2</div>
+        <div class="node-role">
+          <span class="badge badge-worker">WORKER</span>
+          <span class="badge badge-egress">EGRESS NODE</span>
+        </div>
+        <div class="node-detail">IP: <span>10.0.2.20</span></div>
+        <div class="node-detail">ENI: <span>eni-0example2... (10.0.2.0/24)</span></div>
+
+        <div class="egressip-card">
+          <div class="egressip-label">EgressIP</div>
+          <div class="egressip-ip">10.0.2.100</div>
+          <div class="egressip-obj">egressip-app-b</div>
+        </div>
+
+        <div class="ovn-stack">
+          <div class="ovn-component">Logical Switch</div>
+          <div class="ovn-component">GR_worker-2</div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="section-divider"></div>
+
+  <div class="flow-section">
+    <div class="flow-title">Local Egress (test-pod &rarr; same node)</div>
+    <div class="flow-desc">Pod and EgressIP on same node &mdash; no reroute needed</div>
+    <div class="flow-row">
+      <div class="flow-box flow-pod">test-pod (10.128.0.16)</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">Logical Switch</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">GR_worker-1</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-snat">SNAT &rarr; 10.0.1.100</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-nat">NAT GW 203.0.113.1</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-internet">Internet</div>
+    </div>
+
+    <div class="flow-title">Cross-Node Reroute (test-pod-b &rarr; different egress node)</div>
+    <div class="flow-desc">Pod on node 250, EgressIP on node 162 &mdash; OVN reroute policy (priority 100) redirects traffic</div>
+    <div class="flow-row">
+      <div class="flow-box flow-pod">test-pod-b (10.128.0.17)</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">Logical Switch</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-reroute">Reroute (pri 100) &rarr; 100.64.0.2</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-ovn">GR_worker-2</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-snat">SNAT &rarr; 10.0.2.100</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-nat">NAT GW 203.0.113.2</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-internet">Internet</div>
+    </div>
+
+    <div class="flow-title">East-West Exemption (priority 102)</div>
+    <div class="flow-desc">Pod-to-pod and pod-to-service traffic is NOT redirected through the egress node</div>
+    <div class="flow-row">
+      <div class="flow-box flow-pod">Pod</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-exempt">Priority 102: dst in 10.128.0.0/14 or 172.30.0.0/16</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box flow-exempt">ALLOW &mdash; normal routing (no EgressIP SNAT)</div>
+    </div>
+  </div>
+
+  <div class="section-divider"></div>
+
+  <div class="table-section">
+    <div class="table-title">OVN NAT Entries (Post-Fix)</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Gateway Router</th>
+          <th>Type</th>
+          <th>External IP (EgressIP)</th>
+          <th>Logical IP (Pod)</th>
+          <th>Object</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>GR_worker-1</td>
+          <td>snat</td>
+          <td>10.0.1.100</td>
+          <td>10.128.0.16</td>
+          <td>egressip-test</td>
+          <td class="status-pass">ACTIVE</td>
+        </tr>
+        <tr>
+          <td>GR_worker-1</td>
+          <td>snat</td>
+          <td>10.0.1.101</td>
+          <td>10.128.0.18</td>
+          <td>egressip-app-c</td>
+          <td class="status-pass">ACTIVE</td>
+        </tr>
+        <tr>
+          <td>GR_worker-2</td>
+          <td>snat</td>
+          <td>10.0.2.100</td>
+          <td>10.128.0.17</td>
+          <td>egressip-app-b (rerouted)</td>
+          <td class="status-pass">ACTIVE</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-section">
+    <div class="table-title">Connectivity Verification</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Namespace</th>
+          <th>Pod</th>
+          <th>EgressIP</th>
+          <th>Egress Node</th>
+          <th>Public IP (NAT GW)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>egressip-test</td>
+          <td>test-pod</td>
+          <td>10.0.1.100</td>
+          <td>worker-1</td>
+          <td>203.0.113.1</td>
+          <td class="status-pass">PASS</td>
+        </tr>
+        <tr>
+          <td>egressip-app-b</td>
+          <td>test-pod-b</td>
+          <td>10.0.2.100</td>
+          <td>worker-2</td>
+          <td>203.0.113.2</td>
+          <td class="status-pass">PASS</td>
+        </tr>
+        <tr>
+          <td>egressip-app-c</td>
+          <td>test-pod-c</td>
+          <td>10.0.1.101</td>
+          <td>worker-1</td>
+          <td>203.0.113.1</td>
+          <td class="status-pass">PASS</td>
+        </tr>
+        <tr>
+          <td>default</td>
+          <td>curl-test</td>
+          <td>none</td>
+          <td>&mdash;</td>
+          <td>203.0.113.1</td>
+          <td class="status-pass">BASELINE</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-section">
+    <div class="table-title">Key OVN Logical Router Policies</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Priority</th>
+          <th>Match</th>
+          <th>Action</th>
+          <th>Purpose</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>102</td>
+          <td>ip4.src == 10.128.0.0/14 && ip4.dst == 10.128.0.0/14</td>
+          <td>allow</td>
+          <td>East-west pod exemption</td>
+        </tr>
+        <tr>
+          <td>102</td>
+          <td>ip4.src == 10.128.0.0/14 && ip4.dst == 172.30.0.0/16</td>
+          <td>allow</td>
+          <td>Pod-to-service exemption</td>
+        </tr>
+        <tr>
+          <td>100</td>
+          <td>ip4.src == 10.128.0.17</td>
+          <td>reroute 100.64.0.2</td>
+          <td>app-b cross-node redirect</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+</div>
+
+</body>
+</html>
