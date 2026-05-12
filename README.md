@@ -1,4 +1,4 @@
-# OCP 4.20 EgressIP Diagnostic Toolkit
+# OCP 4.20 EgressIP — AI-Assisted Diagnostic Runbooks
 
 > **IMPORTANT NOTICE**
 >
@@ -17,7 +17,11 @@
 >
 > See the full disclaimer in each runbook for additional terms.
 
-Claude-driven diagnostic runbooks for troubleshooting OpenShift Container Platform 4.20 EgressIP issues with OVN-Kubernetes.
+A collection of structured diagnostic runbooks for troubleshooting OpenShift Container Platform 4.20 EgressIP issues with OVN-Kubernetes. Designed to be used with [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (Anthropic's AI coding assistant) as an interactive guide — Claude reads the runbooks and knowledge base, logs into the cluster, runs read-only diagnostic commands, and walks the operator through findings and remediation options.
+
+**What this is:** Curated runbooks + a knowledge base of publicly available OCP/OVN documentation. Claude acts as an interactive assistant that follows the runbooks step-by-step — it does not make autonomous changes. All cluster modifications require explicit operator approval.
+
+**What this is NOT:** An automated tool, a product, or a replacement for expertise. The operator remains in control at all times. Claude provides structure, references, and analysis — the human makes the decisions.
 
 ## How to Use
 
