@@ -1691,7 +1691,11 @@ diagnosis:
   escalation_reason: "<if LOW confidence, explain why>"
 ```
 
-**Human-readable summary — save to `collected-data/diagnosis-summary.md`:**
+**Human-readable summary — save as HTML (primary) and optionally Markdown (secondary):**
+
+Generate `collected-data/diagnosis-summary.html` as a self-contained HTML file following the same dark-theme design language used in `diagrams/`. Include color-coded sections for root cause (red/amber/green by confidence), evidence table, remediation commands in styled code blocks, and KB reference links. Also save `collected-data/diagnosis-summary.md` as a plain-text secondary format.
+
+Content structure:
 
 ```markdown
 # SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted

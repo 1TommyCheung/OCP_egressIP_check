@@ -887,19 +887,32 @@ ip_validation:
 
 ---
 
-## Step 7: Generate Diagrams
+## Step 7: Generate Diagrams and Reports
 
 ### Purpose
 
-Produce two Mermaid diagrams using actual collected cluster data: one showing the current egress path, and one showing the topology after EgressIP is enabled.
+Produce visual HTML diagrams and reports using actual collected cluster data. All outputs are self-contained HTML files that can be opened directly in any browser — no extensions or external tools required.
 
-### Rendering Note
+### Output Format
 
-> **How to view:** Open the `.md` files in VS Code with the Mermaid extension installed, or paste the Mermaid code block into [mermaid.live](https://mermaid.live).
+> **All diagrams and reports MUST be generated as HTML files** following the design language in `diagrams/current-state.html` (dark theme, monospace fonts, color-coded nodes/flows/badges). Mermaid `.md` files may also be generated as a secondary format, but HTML is the primary deliverable.
+>
+> **How to view:** Open the `.html` files directly in a web browser. No server, no extensions, no internet connection required — fully self-contained.
+
+### Design Language
+
+Follow the established HTML style from `diagrams/`:
+- **Background:** `#0f1117` (dark)
+- **Text:** `#e0e0e0` (light gray), `#fff` (headings)
+- **Node cards:** Rounded corners, border-coded by role — `#b8860b` (control plane), `#2e7d32` (worker), `#1565c0` (egress node)
+- **Flow diagrams:** Color-coded boxes — pod (indigo), OVN (gray), SNAT (green), NAT GW (amber), internet (red), reroute (purple), exempt (teal)
+- **Tables:** Monospace font, dark rows, hover highlight
+- **Badges:** Uppercase, small, color-coded (`CONTROL PLANE`, `WORKER`, `EGRESS-ASSIGNABLE`, `PASS`, `FAIL`)
+- **Font:** `-apple-system, BlinkMacSystemFont, 'Segoe UI'` for text, `'SF Mono', 'Fira Code', monospace` for data
 
 ### Diagram 1: Current State
 
-Save to `diagrams/current-state.md`:
+Save to `diagrams/current-state.html` (and optionally `diagrams/current-state.md`):
 
 This diagram shows:
 - All nodes (workers, control plane) with their pod CIDRs
@@ -942,7 +955,7 @@ graph LR
 
 ### Diagram 2: EgressIP Enabled
 
-Save to `diagrams/egressip-enabled.md`:
+Save to `diagrams/egressip-enabled.html` (and optionally `diagrams/egressip-enabled.md`):
 
 This diagram shows:
 - Same topology as above, plus:
@@ -1148,7 +1161,22 @@ Generate a consolidated pass/fail readiness report with all findings, blockers, 
 
 ### Output File
 
-Save to `collected-data/pre-requisite-report.md`:
+Generate as **HTML** following the same dark-theme design language used in `diagrams/`.
+
+Save to `collected-data/pre-requisite-report.html` (primary) and optionally `collected-data/pre-requisite-report.md` (secondary plain-text).
+
+The HTML report should include:
+- Header with cluster URL, OCP version, platform, timestamp
+- Color-coded pass/fail/warning badges for each check
+- Tables with monospace data columns
+- Blockers section (red-highlighted)
+- Warnings section (amber-highlighted)
+- Ready-to-apply commands in styled code blocks
+- Sensitivity banner at the top
+
+The report should be a self-contained HTML file viewable in any browser.
+
+The following is the content structure (adapt to HTML format):
 
 ```markdown
 # SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted

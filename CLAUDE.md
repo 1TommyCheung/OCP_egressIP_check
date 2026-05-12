@@ -72,12 +72,14 @@ Once you have the background, follow this sequence:
 ### Data Handling
 - Write checkpoint state to `collected-data/checkpoint.yaml` after completing each runbook step
 - Save all command outputs to `collected-data/` as YAML (structured data) or TXT (raw logs)
-- Generate diagrams as Mermaid code blocks in Markdown files under `diagrams/`
+- **Generate all diagrams and reports as self-contained HTML files** following the dark-theme design language in `diagrams/current-state.html` (dark background, monospace data, color-coded badges/flows/nodes). HTML is the primary output format — Markdown may be generated as a secondary format. The HTML files should be viewable by opening directly in any browser with no dependencies.
 
 ## Knowledge Base
 
 The `knowledge-base/` directory contains offline copies of EgressIP documentation:
 - `official-docs/` — Red Hat product docs for OCP 4.16–4.20, ROSA, OKD
+- `official-docs/oc-cli-core-commands.md` — Full `oc` CLI reference (get, exec, debug, logs, label, apply, delete, patch, auth, etc.) for OCP 4.19–4.20
+- `official-docs/oc-cli-adm-commands.md` — Full `oc adm` CLI reference (cordon, drain, taint, must-gather, inspect, policy, upgrade, etc.) for OCP 4.19–4.20
 - `troubleshooting/` — Red Hat KB articles for common EgressIP issues
 - `upstream/` — OVN-Kubernetes design docs and source code walkthroughs
 - `community/` — Hands-on blog posts with debugging commands
