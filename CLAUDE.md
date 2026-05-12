@@ -69,9 +69,27 @@ Once you have the background, follow this sequence:
 - All diagnostic commands are strictly read-only inspection
 - If a remediation step requires a write operation, present the command to the user and ask for explicit confirmation before executing
 
+### File Naming Convention
+All output files (diagrams, reports, collected data) MUST be prefixed with the date and a short cluster identifier:
+
+**Format:** `YYYY-MM-DD-<cluster-id>-<filename>.<ext>`
+
+- **Date:** The date the runbook is executed (e.g., `2026-05-12`)
+- **Cluster ID:** A short identifier derived from the cluster name or API URL (e.g., `ocp-prod`, `ocp-stzmh`, `cluster-abc`). Ask the user for a short name, or derive from the API hostname (e.g., `api.ocp.stzmh.sandbox.opentlc.com` → `ocp-stzmh`).
+
+**Examples:**
+- `diagrams/2026-05-12-ocp-stzmh-current-state.html`
+- `diagrams/2026-05-12-ocp-stzmh-egressip-enabled.html`
+- `collected-data/2026-05-12-ocp-stzmh-cluster-info.yaml`
+- `collected-data/2026-05-12-ocp-stzmh-pre-requisite-report.html`
+- `collected-data/2026-05-12-ocp-stzmh-diagnosis-summary.html`
+- `collected-data/2026-05-12-ocp-stzmh-checkpoint.yaml`
+
+This ensures multiple diagnostic sessions (different dates or different clusters) don't overwrite each other, and files can be easily identified when shared or archived.
+
 ### Data Handling
-- Write checkpoint state to `collected-data/checkpoint.yaml` after completing each runbook step
-- Save all command outputs to `collected-data/` as YAML (structured data) or TXT (raw logs)
+- Write checkpoint state to `collected-data/<DATE>-<CLUSTER>-checkpoint.yaml` after completing each runbook step
+- Save all command outputs to `collected-data/` as YAML (structured data) or TXT (raw logs), all prefixed with date and cluster ID
 - **Generate all diagrams and reports as self-contained HTML files** following the dark-theme design language in `diagrams/current-state.html` (dark background, monospace data, color-coded badges/flows/nodes). HTML is the primary output format — Markdown may be generated as a secondary format. The HTML files should be viewable by opening directly in any browser with no dependencies.
 
 ## Knowledge Base

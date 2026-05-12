@@ -44,7 +44,16 @@ This runbook captures cluster state, generates network topology diagrams, and pr
 
 ## Collected-Data File Convention
 
-Every file written under `collected-data/` MUST begin with:
+**Naming:** All output files MUST be prefixed with the date and a short cluster identifier:
+`<YYYY-MM-DD>-<cluster-id>-<filename>.<ext>`
+
+Example: `2026-05-12-ocp-prod-cluster-info.yaml`
+
+Determine the cluster ID at the start of the session — ask the user for a short name, or derive from the API hostname (e.g., `api.ocp.stzmh.sandbox.opentlc.com` → `ocp-stzmh`). Use this prefix consistently for ALL files in `collected-data/` and `diagrams/` throughout the session.
+
+> In the steps below, filenames are shown without the prefix for readability. Always prepend `<DATE>-<CLUSTER>-` when writing the actual files.
+
+**Sensitivity:** Every file written under `collected-data/` MUST begin with:
 
 ```
 # SENSITIVITY: CUSTOMER INTERNAL — do not attach to public systems unredacted
