@@ -4,15 +4,25 @@
 
 Two Claude-driven diagnostic runbooks for OpenShift Container Platform 4.20 EgressIP issues, backed by a local knowledge base. Claude follows these runbooks interactively on live customer clusters.
 
+## Disclaimer Announcement — MANDATORY
+
+**Before starting ANY runbook, you MUST present the following disclaimer to the user and wait for acknowledgement:**
+
+> **IMPORTANT DISCLAIMER:** This toolkit is an unofficial community reference provided "AS IS" with no warranty. It is NOT endorsed, supported, or maintained by Red Hat, Inc. You are solely responsible for understanding each command, validating against official Red Hat documentation, ensuring change management approvals, and having a rollback plan. The authors disclaim all liability for any damage resulting from use. Do you acknowledge and wish to proceed?
+
+**Do not execute any commands until the user explicitly acknowledges the disclaimer** (e.g., "yes", "ok", "acknowledged", "proceed"). If the user declines, stop and do not run the runbook.
+
 ## How to Use
 
 ### Before EgressIP is enabled (pre-requisite validation)
-1. Read `runbooks/01-pre-requisite-check.md` from start to finish before running any commands
+1. Present the disclaimer above and get acknowledgement
+2. Read `runbooks/01-pre-requisite-check.md` from start to finish before running any commands
 2. Read relevant knowledge base files in `knowledge-base/` for context on expected behavior
 3. Follow the runbook step-by-step, saving all outputs to `collected-data/`
 
 ### When EgressIP is broken (diagnostic troubleshooting)
-1. Read `runbooks/02-diagnostic.md` from start to finish before running any commands
+1. Present the disclaimer above and get acknowledgement
+2. Read `runbooks/02-diagnostic.md` from start to finish before running any commands
 2. Read relevant knowledge base files in `knowledge-base/` for context on failure modes
 3. Follow the runbook step-by-step, starting with the Quick Triage fast path
 4. Cross-reference findings against `knowledge-base/troubleshooting/` articles
