@@ -1,6 +1,21 @@
 # OCP 4.20 EgressIP Diagnostic Toolkit
 
-> **DISCLAIMER:** This toolkit is provided "as is", without warranty of any kind. It is an unofficial community reference and is not endorsed, supported, or maintained by Red Hat, Inc. Use at your own risk. The authors and contributors disclaim all liability for any damage resulting from use. See the full disclaimer in each runbook. Always validate against official Red Hat documentation before executing commands on production clusters.
+> **IMPORTANT NOTICE**
+>
+> This is a **personal open-source project** created for **community knowledge sharing and educational purposes only**. It is **not affiliated with, endorsed by, supported by, or maintained by Red Hat, Inc.**, its subsidiaries, or any of its employees in an official capacity. All opinions, recommendations, and content are solely those of the individual contributor(s) and do not represent the views of any employer or organization.
+>
+> **This project:**
+> - Is NOT official Red Hat documentation or tooling
+> - Is NOT a substitute for Red Hat support, professional services, or official product documentation
+> - Does NOT come with any warranty, guarantee, or support commitment
+> - May contain inaccuracies, outdated information, or recommendations that do not apply to your environment
+> - References publicly available documentation and open-source upstream project sources only
+>
+> **Use at your own risk.** Before executing any command on a production or customer cluster, you are solely responsible for understanding the impact, validating against [official Red Hat documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.20/), ensuring change management approvals, and maintaining rollback plans. The author(s) and contributor(s) expressly disclaim all liability for any damage, data loss, service disruption, or other harm resulting from the use of this toolkit.
+>
+> Red Hat and OpenShift are trademarks or registered trademarks of Red Hat, Inc. in the United States and other countries. All other trademarks are the property of their respective owners.
+>
+> See the full disclaimer in each runbook for additional terms.
 
 Claude-driven diagnostic runbooks for troubleshooting OpenShift Container Platform 4.20 EgressIP issues with OVN-Kubernetes.
 
